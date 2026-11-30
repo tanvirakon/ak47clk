@@ -1,29 +1,14 @@
 package com.example.ak47clk
 
-import android.app.Activity
-import android.app.KeyguardManager
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.media.AudioAttributes
-import android.media.RingtoneManager
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.os.PowerManager
-import android.provider.AlarmClock
 import android.util.Log
-import android.view.WindowManager
-import androidx.core.app.NotificationCompat
 
+/** AlarmManager fired: update the store (Once -> off, repeat -> next), log it, start AlarmService. */
 class AlarmReceiver : BroadcastReceiver() {
-    private val CHANNEL_ID = "flutter_alarm_channel"
-    private val NOTIFICATION_ID = 1
-
     override fun onReceive(context: Context, intent: Intent) {
         Log.d("AlarmReceiver", "Alarm received!")
         
@@ -83,11 +68,5 @@ class AlarmReceiver : BroadcastReceiver() {
                 wakeLock.release()
             }
         }
-    }
-    
-    private fun formatTime(hour: Int, minute: Int): String {
-        val hourFormatted = if (hour == 0) 12 else if (hour > 12) hour - 12 else hour
-        val amPm = if (hour >= 12) "PM" else "AM"
-        return String.format("%d:%02d %s", hourFormatted, minute, amPm)
     }
 }

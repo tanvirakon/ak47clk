@@ -1,20 +1,14 @@
 package com.example.ak47clk
 
-import android.app.AlarmManager
-import android.app.KeyguardManager
-import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.MediaPlayer
-import android.media.RingtoneManager
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.util.Log
-import android.os.VibrationEffect
 import android.os.Vibrator
-import android.os.VibratorManager
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -160,8 +154,7 @@ class AlarmActivity : AppCompatActivity() {
         if (silenced) return
         silenced = true
         AlarmService.getInstance()?.silence()
-        try { mediaPlayer?.stop() } catch (_: Exception) {}
-        mediaPlayer?.release()
+        RingPlayer.stop(mediaPlayer)
         mediaPlayer = null
         try { videoPlayer?.setVolume(0f, 0f) } catch (_: Exception) {}
         vibrator?.cancel()
@@ -441,141 +434,44 @@ class AlarmActivity : AppCompatActivity() {
     }
 
     private fun startAlarmSound() {
-        // Get the default alarm sound
-        val alarmSound = RingtoneStore.uriToPlay(this)
-        mediaPlayer = try { buildPlayer(alarmSound) } catch (e: Exception) {
-            Log.e("AlarmActivity", "Chosen ringtone failed, using default", e)
-            try { buildPlayer(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)) } catch (e2: Exception) { null }
-        }
+        mediaPlayer = RingPlayer.startTone(this)
     }
 
-    private fun buildPlayer(alarmSound: android.net.Uri): MediaPlayer {
-        return MediaPlayer().apply {
-            setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)  // Use USAGE_ALARM for proper audio focus
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    // No FLAG_AUDIBILITY_ENFORCED: on many phones it ignores the alarm volume (always max).
-                    .build()
-            )
-            setDataSource(applicationContext, alarmSound)
-            isLooping = true
-            setVolume(1.0f, 1.0f)
-            prepare()
-            start()
-        }
-    }
-    
     private fun startVibration() {
-        // Get the vibrator service
-        vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val vibratorManager = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
-            vibratorManager.defaultVibrator
-        } else {
-            @Suppress("DEPRECATION")
-            getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-        }
-        
-        // Create a vibration pattern: 0ms delay, 500ms vibrate, 500ms sleep, repeat
-        val pattern = longArrayOf(0, 500, 500)
-        
-        // Start vibration
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            vibrator?.vibrate(VibrationEffect.createWaveform(pattern, 0))
-        } else {
-            @Suppress("DEPRECATION")
-            vibrator?.vibrate(pattern, 0)
-        }
+        vibrator = RingPlayer.startVibration(this)
     }
-    
+
+    /**
+     * Off (or the end of a snooze). Repeating / later alarms are already scheduled by AlarmStore.onFired,
+     * so nothing is cancelled in AlarmManager here: just stop the ringing and close.
+     */
     private fun dismissAlarm(hour: Int, minute: Int, log: Boolean = true) {
-        Log.d("AlarmActivity", "Dismissing alarm for $hour:$minute - FORCE STOP")
+        Log.d("AlarmActivity", "Dismissing alarm for $hour:$minute")
         if (log) RingLog.log(this, "off", ringAlarmId)
 
-        // FIRST: Stop the service immediately using static method
+        // Stop the service's tone/vibration right now, then local sound/video.
         AlarmService.requestStop()
-        
-        // Stop local alarm sound and vibration
         stopAlarm()
-        
-        // Cancel the alarm in AlarmManager so it doesn't fire again
-        cancelAlarmInManager(hour, minute)
-        
-        // Stop the service using multiple methods to ensure it stops
-        val serviceIntent = Intent(this, AlarmService::class.java).apply {
-            putExtra("STOP_ALARM", true)
+
+        val serviceIntent = Intent(this, AlarmService::class.java)
+        try { stopService(serviceIntent) } catch (e: Exception) {
+            Log.e("AlarmActivity", "stopService failed", e)
         }
-        
-        // Method 1: Start service with stop command
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(serviceIntent)
-            } else {
-                startService(serviceIntent)
-            }
-            Log.d("AlarmActivity", "Sent stop command via startService")
-        } catch (e: Exception) {
-            Log.e("AlarmActivity", "Error starting service with stop command: ${e.message}", e)
-        }
-        
-        // Method 2: Stop service directly
-        try {
-            stopService(serviceIntent)
-            Log.d("AlarmActivity", "Called stopService")
-        } catch (e: Exception) {
-            Log.e("AlarmActivity", "Error calling stopService: ${e.message}", e)
-        }
-        
-        // Method 3: Try again after a short delay to ensure it stops
+        // Retry once shortly after, in case the service was still starting.
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
             try {
                 AlarmService.requestStop()
                 stopService(serviceIntent)
-                Log.d("AlarmActivity", "Retry stop after delay")
             } catch (e: Exception) {
-                Log.e("AlarmActivity", "Error in delayed stop: ${e.message}", e)
+                Log.e("AlarmActivity", "Delayed stop failed", e)
             }
         }, 100)
-        
+
         finish()
     }
-    
-    private fun cancelAlarmInManager(hour: Int, minute: Int) {
-        try {
-            val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            val intent = Intent(this, AlarmReceiver::class.java).apply {
-                action = "com.example.ak47clk.ALARM"
-                putExtra("HOUR", hour)
-                putExtra("MINUTE", minute)
-            }
-            val requestCode = (hour * 100) + minute
-            
-            val pendingIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                PendingIntent.getBroadcast(
-                    this,
-                    requestCode,
-                    intent,
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-                )
-            } else {
-                PendingIntent.getBroadcast(
-                    this,
-                    requestCode,
-                    intent,
-                    PendingIntent.FLAG_UPDATE_CURRENT
-                )
-            }
-            
-            alarmManager.cancel(pendingIntent)
-            Log.d("AlarmActivity", "Cancelled alarm in AlarmManager for $hour:$minute")
-        } catch (e: Exception) {
-            Log.e("AlarmActivity", "Failed to cancel alarm in AlarmManager: ${e.message}", e)
-        }
-    }
-    
+
     private fun stopAlarm() {
-        try { mediaPlayer?.stop() } catch (_: Exception) {}
-        mediaPlayer?.release()
+        RingPlayer.stop(mediaPlayer)
         mediaPlayer = null
 
         try { videoPlayer?.stop() } catch (_: Exception) {}

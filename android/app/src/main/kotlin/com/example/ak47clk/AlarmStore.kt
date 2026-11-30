@@ -10,6 +10,9 @@ import org.json.JSONObject
  *
  * Every alarm has its own unique [Alarm.id] which is also its AlarmManager request code,
  * so two groups can contain the same time without clashing.
+ *
+ * Every load -> change -> save operation is @Synchronized, so a ring (AlarmReceiver) and an edit
+ * from the app can never overwrite each other, even if one of them moves off the main thread.
  */
 object AlarmStore {
     private const val PREFS = "alarm_store"
@@ -100,7 +103,32 @@ object AlarmStore {
         load(c).find { it.id == groupId }?.alarms?.forEach { AlarmScheduler.cancelSnooze(c, it.id) }
     }
 
-    // ---------------- operations ----------------
+    // ---------------- operations (each one atomic) ----------------
+
+    /** Delete a whole group: cancel its alarms + snoozes, then remove it. */
+    @Synchronized
+    fun deleteGroup(c: Context, groupId: Int) {
+        val groups = load(c)
+        groups.find { it.id == groupId }?.alarms?.forEach {
+            AlarmScheduler.cancel(c, it); AlarmScheduler.cancelSnooze(c, it.id)
+        }
+        groups.removeAll { it.id == groupId }
+        save(c, groups)
+    }
+
+    /** Delete one alarm from its group; a group left empty is removed too. */
+    @Synchronized
+    fun deleteAlarm(c: Context, alarmId: Int) {
+        val groups = load(c)
+        groups.forEach { g ->
+            g.alarms.filter { it.id == alarmId }.forEach {
+                AlarmScheduler.cancel(c, it); AlarmScheduler.cancelSnooze(c, it.id)
+            }
+            g.alarms.removeAll { it.id == alarmId }
+        }
+        groups.removeAll { it.alarms.isEmpty() }
+        save(c, groups)
+    }
 
     /**
      * Times from start to end every [interval] minutes. If end < start the range wraps past
@@ -121,6 +149,7 @@ object AlarmStore {
         return out
     }
 
+    @Synchronized
     fun createGroup(c: Context, fromH: Int, fromM: Int, toH: Int, toM: Int, interval: Int, days: Int): Group {
         val groups = load(c)
         val alarms = intervalTimes(fromH, fromM, toH, toM, interval)
@@ -135,6 +164,7 @@ object AlarmStore {
     private fun cleanLabel(label: String?) = label?.trim()?.take(60)?.ifEmpty { null }
 
     /** Normal alarm (one time). */
+    @Synchronized
     fun createSingle(c: Context, h: Int, m: Int, label: String?, days: Int): Group {
         val groups = load(c)
         val g = Group(
@@ -148,6 +178,7 @@ object AlarmStore {
     }
 
     /** Change time/label/days of a single alarm. Keeps its alarm id; turns it back on, clears skip. */
+    @Synchronized
     fun updateSingle(c: Context, groupId: Int, h: Int, m: Int, label: String?, days: Int): Group? {
         val groups = load(c)
         val i = groups.indexOfFirst { it.id == groupId && it.single }
@@ -167,6 +198,7 @@ object AlarmStore {
      * An alarm rang. Once: a single alarm switches off; an interval group switches off after its
      * last time. Repeating: schedule this alarm's next ring.
      */
+    @Synchronized
     fun onFired(c: Context, alarmId: Int): Group? {
         val groups = load(c)
         val g = groups.find { gr -> gr.alarms.any { it.id == alarmId } } ?: return null
@@ -183,6 +215,7 @@ object AlarmStore {
     }
 
     /** Skip the next ring (whole next run for interval groups). Returns false if not repeating. */
+    @Synchronized
     fun skipNext(c: Context, groupId: Int): Boolean {
         val groups = load(c)
         val g = groups.find { it.id == groupId } ?: return false
@@ -201,6 +234,7 @@ object AlarmStore {
     }
 
     /** Turn a group on/off. Clears any skip; off also cancels snoozes. */
+    @Synchronized
     fun setEnabled(c: Context, groupId: Int, enabled: Boolean) {
         val groups = load(c)
         val g = groups.find { it.id == groupId } ?: return

@@ -21,7 +21,8 @@ android {
 
     defaultConfig {
         applicationId = "com.example.ak47clk"
-        minSdk = flutter.minSdkVersion
+        // Pinned: the app must keep running on Android 5 even if a newer Flutter raises its default.
+        minSdk = 21
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
@@ -42,6 +43,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.10.1")
     implementation("androidx.appcompat:appcompat:1.6.1")
     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
+    testImplementation("junit:junit:4.13.2")
 }
 
 flutter {

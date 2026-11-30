@@ -10,15 +10,12 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
-import android.media.RingtoneManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
-import android.os.VibrationEffect
 import android.os.Vibrator
-import android.os.VibratorManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 
@@ -259,71 +256,17 @@ class AlarmService : Service() {
 
     /** Stop service-side tone (used when the video kicks in late, after the fallback tone started). */
     fun stopToneOnly() {
-        try { mediaPlayer?.stop(); mediaPlayer?.release() } catch (_: Exception) {}
+        RingPlayer.stop(mediaPlayer)
         mediaPlayer = null
     }
 
     private fun startAlarmSound() {
         if (mediaPlayer != null) return
-        try {
-            val alarmSound = RingtoneStore.uriToPlay(this)
-
-            mediaPlayer = MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        // No FLAG_AUDIBILITY_ENFORCED: on many phones it ignores the alarm volume (always max).
-                        .build()
-                )
-                setDataSource(applicationContext, alarmSound)
-                isLooping = true
-                setVolume(1.0f, 1.0f)
-                prepare()
-                start()
-            }
-            Log.d("AlarmService", "Alarm sound started")
-        } catch (e: Exception) {
-            Log.e("AlarmService", "Failed to start alarm sound: ${e.message}", e)
-            // Fallback to system default alarm if chosen ringtone fails
-            try {
-                mediaPlayer?.release()
-                mediaPlayer = MediaPlayer().apply {
-                    setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ALARM)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
-                    )
-                    setDataSource(applicationContext, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM))
-                    isLooping = true
-                    prepare()
-                    start()
-                }
-            } catch (e2: Exception) {
-                Log.e("AlarmService", "Default alarm sound failed too", e2)
-            }
-        }
+        mediaPlayer = RingPlayer.startTone(this)
     }
-    
+
     private fun startVibration() {
-        vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val vibratorManager = getSystemService(VIBRATOR_MANAGER_SERVICE) as VibratorManager
-            vibratorManager.defaultVibrator
-        } else {
-            @Suppress("DEPRECATION")
-            getSystemService(VIBRATOR_SERVICE) as Vibrator
-        }
-        
-        val pattern = longArrayOf(0, 500, 500)
-        
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            vibrator?.vibrate(VibrationEffect.createWaveform(pattern, 0))
-        } else {
-            @Suppress("DEPRECATION")
-            vibrator?.vibrate(pattern, 0)
-        }
-        Log.d("AlarmService", "Vibration started")
+        vibrator = RingPlayer.startVibration(this)
     }
     
     private fun stopAlarm() {
@@ -337,18 +280,7 @@ class AlarmService : Service() {
         shouldStop = true
         
         // Stop media player IMMEDIATELY - this is critical
-        try {
-            if (mediaPlayer != null) {
-                if (mediaPlayer!!.isPlaying) {
-                    mediaPlayer!!.stop()
-                }
-                mediaPlayer!!.release()
-                Log.d("AlarmService", "Media player stopped and released")
-            }
-        } catch (e: Exception) {
-            Log.e("AlarmService", "Error stopping media player: ${e.message}", e)
-        }
-        mediaPlayer = null
+        stopToneOnly()
         
         // Stop vibration IMMEDIATELY
         try {
