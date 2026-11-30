@@ -27,6 +27,30 @@ void initClockEvents() {
   });
 }
 
+bool _notifNudged = false;
+
+/// Timer / stopwatch started: if notifications are off (Android 13+ starts with them off),
+/// say so once per app run with a "Turn on" button. Without them there are no controls in the shade.
+Future<void> nudgeNotifications(BuildContext context) async {
+  if (_notifNudged) return;
+  const ch = MethodChannel('com.example.ak47clk/alarm');
+  try {
+    final missing = await ch.invokeListMethod<String>('missingPermissions') ?? const [];
+    if (!missing.contains('notifications') || !context.mounted) return;
+    _notifNudged = true;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        duration: const Duration(seconds: 6),
+        content: const Text('Notifications are off, so controls won\'t show in your notification bar'),
+        action: SnackBarAction(
+          label: 'Turn on',
+          onPressed: () => ch.invokeMethod('openPermission', {'key': 'notifications'}),
+        ),
+      ));
+  } catch (_) {}
+}
+
 /// App accent (chosen in Settings).
 Color accentOf(BuildContext context) => Theme.of(context).colorScheme.primary;
 

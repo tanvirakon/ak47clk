@@ -157,10 +157,19 @@ class AlarmService : Service() {
         )
         
         // Build notification
+        // If Android blocks the full-screen launch (phone in use, no "Display over other apps"),
+        // this pops up as a heads-up instead: make it say what it is and that a tap opens the ring screen.
+        val ringId = intent?.getIntExtra(AlarmScheduler.EXTRA_ID, -1) ?: -1
+        val title = when (ringId) {
+            AlarmScheduler.TIMER_ID -> "Time's up"
+            AlarmScheduler.TEST_ID -> "Test alarm"
+            else -> "Alarm · ${formatTime(hour, minute)}"
+        }
         val notification = NotificationCompat.Builder(this, ALARM_CHANNEL_ID)
             .setSmallIcon(R.mipmap.launcher_icon)
-            .setContentTitle("Alarm")
-            .setContentText("Alarm set for ${formatTime(hour, minute)}")
+            .setContentTitle(title)
+            .setContentText("Tap to open")
+            .setContentIntent(pendingIntent)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)

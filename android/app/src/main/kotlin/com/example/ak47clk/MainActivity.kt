@@ -50,6 +50,12 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Back from the permission dialog / settings: show a running timer / stopwatch right away.
+        try { ClockNotif.timer(this); ClockNotif.stopwatch(this) } catch (_: Exception) {}
+    }
+
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         channel = null
         super.cleanUpFlutterEngine(flutterEngine)
@@ -146,8 +152,15 @@ class MainActivity : FlutterActivity() {
                     }
 
                     // ---------- stats ----------
-                    "getRingLog" -> result.success(
-                        RingLog.readJson(this, (call.argument<Number>("since") ?: 0).toLong()))
+                    "getRingLog" -> {
+                        // File read + JSON off the main thread; reply on it.
+                        val since = (call.argument<Number>("since") ?: 0).toLong()
+                        val ctx = applicationContext
+                        Thread {
+                            val json = RingLog.readJson(ctx, since)
+                            runOnUiThread { result.success(json) }
+                        }.start()
+                    }
 
                     // ---------- ringtone / video ----------
                     "getRingtoneName" -> result.success(RingtoneStore.name(this))

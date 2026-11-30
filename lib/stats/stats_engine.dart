@@ -63,68 +63,86 @@ class Session {
   final bool single;
   final List<RingEvent> events;
 
-  Session(this.groupId, this.start, this.single, this.events);
-
-  int get rings => events.where((e) => e.type == 'ring').length;
-  int get alarmRings => events.where((e) => e.type == 'ring' && !e.fromSnooze).length;
-  int get snoozes => events.where((e) => e.type == 'snooze').length;
-
-  /// Rings of later alarms in the series after the first one.
-  int get extraRings => single ? 0 : math.max(0, alarmRings - 1);
-
-  DateTime? get firstRingAt {
-    final r = events.where((e) => e.type == 'ring');
-    return r.isEmpty ? null : DateTime.fromMillisecondsSinceEpoch(r.first.t);
-  }
+  // Everything is computed once here (one pass over the events), not on every read:
+  // the Stats page reads these hundreds of times per build.
+  late final int rings, alarmRings, snoozes, extraRings, score;
+  late final DateTime? firstRingAt;
 
   /// Last turn-off of the run = when you got up.
-  DateTime? get wokeAt {
-    final r = events.where((e) => e.type == 'off');
-    return r.isEmpty ? null : DateTime.fromMillisecondsSinceEpoch(r.last.t);
-  }
+  late final DateTime? wokeAt;
 
   /// Time from the first ring to your first reaction (snooze / off).
-  Duration? get reaction {
-    final ring = firstRingAt;
-    if (ring == null) return null;
-    for (final e in events) {
-      if (e.type != 'ring' && e.t >= ring.millisecondsSinceEpoch) {
-        return Duration(milliseconds: e.t - ring.millisecondsSinceEpoch);
-      }
-    }
-    return null;
-  }
+  late final Duration? reaction;
 
   /// Single: snoozed at all. Series: snoozed, or a later alarm of the run rang.
-  bool get sleptThrough => snoozes > 0 || extraRings > 0;
+  late final bool sleptThrough;
 
   /// Woke on the first ring and turned it off.
-  bool get clean => !sleptThrough && wokeAt != null;
+  late final bool clean;
+  late final bool fast;
 
-  bool get fast => (reaction?.inMilliseconds ?? 1 << 30) < kFastMs;
-
-  int get score {
-    if (wokeAt == null) return 0;
-    if (clean) return kCleanWake + (fast ? kFastBonus : 0);
-    return math.max(0, kLateWake - kSnoozePenalty * snoozes - kExtraRingPenalty * extraRings);
+  Session(this.groupId, this.start, this.single, this.events) {
+    var r = 0, ar = 0, sn = 0;
+    int? firstRing, lastOff, firstAction;
+    for (final e in events) {
+      switch (e.type) {
+        case 'ring':
+          r++;
+          if (!e.fromSnooze) ar++;
+          firstRing ??= e.t;
+        case 'snooze':
+          sn++;
+        case 'off':
+          lastOff = e.t;
+      }
+      if (e.type != 'ring' && firstRing != null && e.t >= firstRing) firstAction ??= e.t;
+    }
+    rings = r;
+    alarmRings = ar;
+    snoozes = sn;
+    extraRings = single ? 0 : math.max(0, ar - 1);
+    firstRingAt = firstRing == null ? null : DateTime.fromMillisecondsSinceEpoch(firstRing);
+    wokeAt = lastOff == null ? null : DateTime.fromMillisecondsSinceEpoch(lastOff);
+    reaction = (firstRing == null || firstAction == null) ? null : Duration(milliseconds: firstAction - firstRing);
+    sleptThrough = sn > 0 || extraRings > 0;
+    clean = !sleptThrough && wokeAt != null;
+    fast = (reaction?.inMilliseconds ?? 1 << 30) < kFastMs;
+    score = wokeAt == null
+        ? 0
+        : clean
+            ? kCleanWake + (fast ? kFastBonus : 0)
+            : math.max(0, kLateWake - kSnoozePenalty * sn - kExtraRingPenalty * extraRings);
   }
 }
 
 class DayStats {
   final DateTime date; // midnight
   final List<Session> sessions;
-  DayStats(this.date, this.sessions);
-
-  int get rings => sessions.fold(0, (s, x) => s + x.rings);
-  int get snoozes => sessions.fold(0, (s, x) => s + x.snoozes);
-  int get extraRings => sessions.fold(0, (s, x) => s + x.extraRings);
-  int get sleptThrough => sessions.where((s) => s.sleptThrough).length;
-  int get cleanWakes => sessions.where((s) => s.clean).length;
-  bool get clean => sessions.isNotEmpty && sessions.every((s) => s.clean);
-  int get score => sessions.fold(0, (s, x) => s + x.score);
+  late final int rings, snoozes, extraRings, sleptThrough, cleanWakes, score;
+  late final bool clean;
 
   /// When you got up: turn-off of the day's first session.
-  DateTime? get wokeAt => sessions.isEmpty ? null : sessions.first.wokeAt;
+  late final DateTime? wokeAt;
+
+  DayStats(this.date, this.sessions) {
+    var r = 0, sn = 0, ex = 0, st = 0, cw = 0, sc = 0;
+    for (final s in sessions) {
+      r += s.rings;
+      sn += s.snoozes;
+      ex += s.extraRings;
+      sc += s.score;
+      if (s.sleptThrough) st++;
+      if (s.clean) cw++;
+    }
+    rings = r;
+    snoozes = sn;
+    extraRings = ex;
+    sleptThrough = st;
+    cleanWakes = cw;
+    score = sc;
+    clean = sessions.isNotEmpty && cw == sessions.length;
+    wokeAt = sessions.isEmpty ? null : sessions.first.wokeAt;
+  }
 }
 
 class Achievement {
@@ -138,7 +156,34 @@ class Stats {
   final List<DayStats> days; // oldest first, only days with alarms
   final DateTime now;
 
-  Stats._(this.sessions, this.days, this.now);
+  final Map<DateTime, DayStats> _byDate;
+  late final int totalXp, streak, bestStreak;
+  late final List<Achievement> badges;
+
+  Stats._(this.sessions, this.days, this.now) : _byDate = {for (final d in days) d.date: d} {
+    var xp = 0, best = 0, cur = 0;
+    var comeback = false;
+    for (var i = 0; i < days.length; i++) {
+      final d = days[i];
+      xp += d.score;
+      cur = d.clean ? cur + 1 : 0;
+      best = math.max(best, cur);
+      if (i > 0 && d.clean && !days[i - 1].clean) comeback = true;
+    }
+    totalXp = xp;
+    bestStreak = best;
+    streak = cur; // run of clean days ending at the newest day
+    badges = [
+      Achievement('first_ring', 'First Ring', 'Wake up on the first ring', sessions.any((s) => s.clean)),
+      Achievement('lightning', 'Lightning', 'Turn an alarm off within 10 s',
+          sessions.any((s) => s.clean && (s.reaction?.inSeconds ?? 99) < 10)),
+      Achievement('early_bird', 'Early Bird', 'Get up before 6:00 on the first ring',
+          sessions.any((s) => s.clean && s.wokeAt!.hour < 6)),
+      Achievement('comeback', 'Comeback', 'A clean morning right after a sleepy one', comeback),
+      Achievement('week', 'No-Snooze Week', '7 clean days in a row', best >= 7),
+      Achievement('iron', 'Iron Will', '30 clean days in a row', best >= 30),
+    ];
+  }
 
   factory Stats.fromEvents(List<RingEvent> events, {DateTime? now}) {
     final byKey = <String, List<RingEvent>>{};
@@ -165,15 +210,8 @@ class Stats {
 
   bool get isEmpty => sessions.isEmpty;
 
-  DayStats? day(DateTime d) {
-    final k = dayOf(d);
-    for (final x in days) {
-      if (x.date == k) return x;
-    }
-    return null;
-  }
+  DayStats? day(DateTime d) => _byDate[dayOf(d)];
 
-  int get totalXp => days.fold(0, (s, d) => s + d.score);
   int get level => math.sqrt(totalXp / 100).floor();
   int xpForLevel(int l) => l * l * 100;
 
@@ -181,25 +219,6 @@ class Stats {
   double get levelProgress {
     final lo = xpForLevel(level), hi = xpForLevel(level + 1);
     return ((totalXp - lo) / (hi - lo)).clamp(0.0, 1.0);
-  }
-
-  /// Clean days in a row, newest backwards. Days without alarms don't break it.
-  int get streak {
-    var n = 0;
-    for (final d in days.reversed) {
-      if (!d.clean) break;
-      n++;
-    }
-    return n;
-  }
-
-  int get bestStreak {
-    var best = 0, cur = 0;
-    for (final d in days) {
-      cur = d.clean ? cur + 1 : 0;
-      best = math.max(best, cur);
-    }
-    return best;
   }
 
   /// Stats for the last [n] calendar days (oldest first), empty days included as null.
@@ -211,24 +230,6 @@ class Stats {
           final d = DateTime(today.year, today.month, today.day - i);
           return (d, day(d));
         }(),
-    ];
-  }
-
-  List<Achievement> get badges {
-    final best = bestStreak;
-    var comeback = false;
-    for (var i = 1; i < days.length; i++) {
-      if (days[i].clean && !days[i - 1].clean) comeback = true;
-    }
-    return [
-      Achievement('first_ring', 'First Ring', 'Wake up on the first ring', sessions.any((s) => s.clean)),
-      Achievement('lightning', 'Lightning', 'Turn an alarm off within 10 s',
-          sessions.any((s) => s.clean && (s.reaction?.inSeconds ?? 99) < 10)),
-      Achievement('early_bird', 'Early Bird', 'Get up before 6:00 on the first ring',
-          sessions.any((s) => s.clean && s.wokeAt!.hour < 6)),
-      Achievement('comeback', 'Comeback', 'A clean morning right after a sleepy one', comeback),
-      Achievement('week', 'No-Snooze Week', '7 clean days in a row', best >= 7),
-      Achievement('iron', 'Iron Will', '30 clean days in a row', best >= 30),
     ];
   }
 }

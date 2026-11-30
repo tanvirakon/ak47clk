@@ -112,6 +112,17 @@ class AlarmActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * singleTop: a second ring (e.g. timer ends while an alarm screen is open) arrives here instead of
+     * onCreate. Rebuild the screen for the new ring so the label, snooze and OFF use the right alarm.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getIntExtra(AlarmScheduler.EXTRA_ID, -1) == ringAlarmId) return
+        setIntent(intent)
+        recreate()
+    }
+
     companion object {
         /** Set true once the alarm video is actually playing (AlarmService checks this for its tone fallback). */
         @Volatile var videoStarted = false
@@ -208,6 +219,15 @@ class AlarmActivity : AppCompatActivity() {
 
         texture.surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, w: Int, h: Int) {
+                // Screen turned off/on or app switched away and back: the surface is recreated.
+                // Re-attach the SAME player (a second one = doubled audio + a frozen picture).
+                videoPlayer?.let { p ->
+                    try {
+                        p.setSurface(android.view.Surface(st))
+                        centerCrop(texture, p.videoWidth, p.videoHeight)
+                    } catch (e: Exception) { Log.e("AlarmActivity", "Re-attach video failed", e) }
+                    return
+                }
                 try {
                     videoPlayer = MediaPlayer().apply {
                         setAudioAttributes(
@@ -241,7 +261,11 @@ class AlarmActivity : AppCompatActivity() {
             override fun onSurfaceTextureSizeChanged(st: android.graphics.SurfaceTexture, w: Int, h: Int) {
                 videoPlayer?.let { centerCrop(texture, it.videoWidth, it.videoHeight) }
             }
-            override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture) = true
+            override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean {
+                // Keep playing (sound continues); just detach from the dying surface.
+                try { videoPlayer?.setSurface(null) } catch (_: Exception) {}
+                return true
+            }
             override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) {}
         }
     }

@@ -1,11 +1,15 @@
 // lib/stats_page.dart
 // Stats tab: today's score, level, streak, charts and badges, built from the native ring log.
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'clock_widgets.dart';
 import 'stats/stats_engine.dart';
+
+/// Runs in a background isolate (top-level so nothing from the widget is captured).
+Stats _crunch(String raw) => Stats.fromEvents(RingEvent.listFromJson(raw));
 
 class StatsPage extends StatefulWidget {
   const StatsPage({super.key});
@@ -38,14 +42,29 @@ class _StatsPageState extends State<StatsPage> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) _load();
   }
 
+  bool _loading = false, _again = false;
+
   Future<void> _load() async {
+    // A ring + snooze can fire several statsChanged at once: run one load at a time, then one more.
+    if (_loading) {
+      _again = true;
+      return;
+    }
+    _loading = true;
     try {
       final since = DateTime.now().subtract(const Duration(days: 400)).millisecondsSinceEpoch;
-      final raw = await _ch.invokeMethod<String>('getRingLog', {'since': since});
-      final s = Stats.fromEvents(RingEvent.listFromJson(raw ?? '[]'));
+      final raw = await _ch.invokeMethod<String>('getRingLog', {'since': since}) ?? '[]';
+      // Parse + crunch a year of events off the UI thread so the tab never stutters.
+      final s = await compute(_crunch, raw);
       if (mounted) setState(() => _stats = s);
     } catch (_) {
-      if (mounted) setState(() => _stats = Stats.fromEvents(const []));
+      if (mounted && _stats == null) setState(() => _stats = Stats.fromEvents(const []));
+    } finally {
+      _loading = false;
+      if (_again) {
+        _again = false;
+        _load();
+      }
     }
   }
 

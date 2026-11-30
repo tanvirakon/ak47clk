@@ -154,6 +154,7 @@ class _TimerPageState extends State<TimerPage>
     });
     _sync();
     _push();
+    if (mounted) nudgeNotifications(context);
   }
 
   void _pauseResume() {

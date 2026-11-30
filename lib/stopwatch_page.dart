@@ -115,6 +115,7 @@ class _StopwatchPageState extends State<StopwatchPage>
     });
     _elapsed.value = _now();
     _save();
+    if (_running) nudgeNotifications(context);
   }
 
   void _lapOrReset() {
