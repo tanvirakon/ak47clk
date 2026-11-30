@@ -2,10 +2,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
-import 'dart:convert';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'clock_widgets.dart';
+import 'platform/native_api.dart';
 import 'wheel_time_picker.dart';
 
 /// Countdown timer. Native side owns the state + rings (works locked / app killed / after reboot).
@@ -18,8 +18,6 @@ class TimerPage extends StatefulWidget {
 
 class _TimerPageState extends State<TimerPage>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  static const platform = MethodChannel('com.example.ak47clk/alarm');
-
   int _end = 0; // >0 running: epoch ms when it rings
   int _left = 0; // >0 paused: ms left
   int _total = 0; // full duration for the ring
@@ -42,12 +40,12 @@ class _TimerPageState extends State<TimerPage>
     WidgetsBinding.instance.addObserver(this);
     _makeWheels();
     _load();
-    clockChanged.addListener(_load); // paused / +1 / cancelled from the notification
+    NativeApi.clockChanged.addListener(_load); // paused / +1 / cancelled from the notification
   }
 
   @override
   void dispose() {
-    clockChanged.removeListener(_load);
+    NativeApi.clockChanged.removeListener(_load);
     WidgetsBinding.instance.removeObserver(this);
     _ticker.dispose();
     _remaining.dispose();
@@ -83,17 +81,13 @@ class _TimerPageState extends State<TimerPage>
     final p = await SharedPreferences.getInstance();
     final last = p.getInt('timer_last_ms');
     try {
-      final raw = await platform.invokeMethod<String>('getTimer') ?? '{}';
-      final j = jsonDecode(raw) as Map<String, dynamic>;
-      final end = (j['end'] as num?)?.toInt() ?? 0;
-      final left = (j['left'] as num?)?.toInt() ?? 0;
-      final total = (j['total'] as num?)?.toInt() ?? 0;
+      final t = await NativeApi.getTimer();
       if (!mounted) return;
       final wasIdle = _isIdle;
       setState(() {
-        _end = end > DateTime.now().millisecondsSinceEpoch ? end : 0;
-        _left = _end == 0 ? left : 0;
-        _total = total;
+        _end = t.end > DateTime.now().millisecondsSinceEpoch ? t.end : 0;
+        _left = _end == 0 ? t.left : 0;
+        _total = t.total;
         if (_isIdle && last != null && last > 0 && wasIdle) {
           final sec = last ~/ 1000;
           _h = sec ~/ 3600;
@@ -111,7 +105,7 @@ class _TimerPageState extends State<TimerPage>
   /// Push state to native (schedules / cancels the ring + notification).
   Future<void> _push() async {
     try {
-      await platform.invokeMethod('setTimer', {'end': _end, 'left': _left, 'total': _total});
+      await NativeApi.setTimer(TimerState(end: _end, left: _left, total: _total));
     } catch (e) {
       debugPrint('setTimer failed: $e');
     }

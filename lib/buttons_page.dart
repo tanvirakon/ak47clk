@@ -1,11 +1,9 @@
 // lib/buttons_page.dart
 // Settings > Buttons while ringing: pick what Power / Vol + / Vol - do while an alarm rings.
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'clock_widgets.dart';
-
-const _channel = MethodChannel('com.example.ak47clk/alarm');
+import 'platform/native_api.dart';
 
 /// key -> (name in the UI)
 const buttonNames = {'volUp': 'Volume +', 'volDown': 'Volume −', 'power': 'Power'};
@@ -22,8 +20,7 @@ const buttonActions = {
 
 Future<Map<String, String>> loadButtons() async {
   try {
-    final raw = await _channel.invokeMethod<String>('getButtons') ?? '{}';
-    final j = jsonDecode(raw) as Map<String, dynamic>;
+    final j = await NativeApi.getButtons();
     return {for (final k in buttonNames.keys) k: (j[k] as String?) ?? 'nothing'};
   } catch (_) {
     return {for (final k in buttonNames.keys) k: 'nothing'};
@@ -60,7 +57,7 @@ class _ButtonsPageState extends State<ButtonsPage> {
   Future<void> _set(String key, String value) async {
     setState(() => _b = {..._b, key: value});
     try {
-      await _channel.invokeMethod('setButton', {'key': key, 'value': value});
+      await NativeApi.setButton(key, value);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not save: $e')));

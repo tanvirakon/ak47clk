@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'clock_widgets.dart';
+import 'platform/native_api.dart';
 import 'stats/stats_engine.dart';
 
 /// Runs in a background isolate (top-level so nothing from the widget is captured).
@@ -19,21 +20,20 @@ class StatsPage extends StatefulWidget {
 }
 
 class _StatsPageState extends State<StatsPage> with WidgetsBindingObserver {
-  static const _ch = MethodChannel('com.example.ak47clk/alarm');
   Stats? _stats;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    statsChanged.addListener(_load);
+    NativeApi.statsChanged.addListener(_load);
     _load();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    statsChanged.removeListener(_load);
+    NativeApi.statsChanged.removeListener(_load);
     super.dispose();
   }
 
@@ -53,7 +53,7 @@ class _StatsPageState extends State<StatsPage> with WidgetsBindingObserver {
     _loading = true;
     try {
       final since = DateTime.now().subtract(const Duration(days: 400)).millisecondsSinceEpoch;
-      final raw = await _ch.invokeMethod<String>('getRingLog', {'since': since}) ?? '[]';
+      final raw = await NativeApi.getRingLog(since);
       // Parse + crunch a year of events off the UI thread so the tab never stutters.
       final s = await compute(_crunch, raw);
       if (mounted) setState(() => _stats = s);

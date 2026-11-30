@@ -2,13 +2,13 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'clock_widgets.dart';
 import 'home_shell.dart';
+import 'platform/native_api.dart';
 import 'theme_provider.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  initClockEvents(); // timer / stopwatch notification buttons -> refresh tabs
+  NativeApi.listen(); // native -> Dart events (notification buttons, stats, open tab)
   final prefs = await SharedPreferences.getInstance(); // tiny; avoids a light/dark flash on start
   runApp(MyApp(prefs: prefs));
 }

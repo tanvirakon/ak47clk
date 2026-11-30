@@ -1,0 +1,69 @@
+import 'package:ak47clk/platform/native_api.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  final calls = <MethodCall>[];
+
+  setUp(() {
+    calls.clear();
+    messenger.setMockMethodCallHandler(NativeApi.channel, (call) async {
+      calls.add(call);
+      switch (call.method) {
+        case 'getGroups':
+          return '[{"id":1,"single":true,"enabled":false,"alarms":[{"id":2,"hour":6,"minute":30}]}]';
+        case 'getTimer':
+          return '{"end":0,"left":5000,"total":60000}';
+        case 'getStopwatch':
+          return '{"init":true,"running":true,"start":10,"acc":20,"laps":[1,2]}';
+        case 'missingPermissions':
+          return ['notifications'];
+      }
+      return null;
+    });
+  });
+
+  tearDown(() => messenger.setMockMethodCallHandler(NativeApi.channel, null));
+
+  test('getGroups returns typed groups', () async {
+    final g = (await NativeApi.getGroups()).single;
+    expect(g.isEnabled, isFalse);
+    expect(g.alarms.single.hour, 6);
+  });
+
+  test('createSingle sends the expected arguments', () async {
+    await NativeApi.createSingle(hour: 7, minute: 15, days: 3);
+    expect(calls.single.method, 'createSingle');
+    expect(calls.single.arguments, {'hour': 7, 'minute': 15, 'label': null, 'days': 3});
+  });
+
+  test('timer and stopwatch round-trip', () async {
+    final t = await NativeApi.getTimer();
+    expect((t.end, t.left, t.total), (0, 5000, 60000));
+    final s = await NativeApi.getStopwatch();
+    expect(s.init && s.running, isTrue);
+    expect(s.laps, [1, 2]);
+    await NativeApi.setStopwatch(s);
+    expect(calls.last.arguments, {'running': true, 'start': 10, 'acc': 20, 'laps': [1, 2]});
+  });
+
+  test('missingPermissions', () async {
+    expect(await NativeApi.missingPermissions(), ['notifications']);
+  });
+
+  test('openTab event re-fires for the same tab', () async {
+    NativeApi.listen();
+    var fired = 0;
+    void l() => fired++;
+    NativeApi.openTab.addListener(l);
+    for (var i = 0; i < 2; i++) {
+      await messenger.handlePlatformMessage(
+          NativeApi.channel.name, NativeApi.channel.codec.encodeMethodCall(const MethodCall('openTab', 2)), (_) {});
+    }
+    NativeApi.openTab.removeListener(l);
+    expect(NativeApi.openTab.value, 2);
+    expect(fired, greaterThanOrEqualTo(2));
+  });
+}

@@ -3,29 +3,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-
-/// Native -> Flutter events from the timer / stopwatch notifications.
-/// clockChanged bumps when a notification button changed state; openTab = tab to show.
-final ValueNotifier<int> clockChanged = ValueNotifier(0);
-final ValueNotifier<int> openTab = ValueNotifier(-1);
-
-/// Bumps when native logged a ring / snooze / off (Stats tab reloads).
-final ValueNotifier<int> statsChanged = ValueNotifier(0);
-
-void initClockEvents() {
-  const MethodChannel('com.example.ak47clk/alarm').setMethodCallHandler((call) async {
-    switch (call.method) {
-      case 'clockChanged':
-        clockChanged.value++;
-      case 'statsChanged':
-        statsChanged.value++;
-      case 'openTab':
-        openTab.value = -1; // re-fire even if it's the same tab
-        openTab.value = (call.arguments as num).toInt();
-    }
-    return null;
-  });
-}
+import 'platform/native_api.dart';
 
 bool _notifNudged = false;
 
@@ -33,9 +11,8 @@ bool _notifNudged = false;
 /// say so once per app run with a "Turn on" button. Without them there are no controls in the shade.
 Future<void> nudgeNotifications(BuildContext context) async {
   if (_notifNudged) return;
-  const ch = MethodChannel('com.example.ak47clk/alarm');
   try {
-    final missing = await ch.invokeListMethod<String>('missingPermissions') ?? const [];
+    final missing = await NativeApi.missingPermissions();
     if (!missing.contains('notifications') || !context.mounted) return;
     _notifNudged = true;
     ScaffoldMessenger.of(context)
@@ -45,7 +22,7 @@ Future<void> nudgeNotifications(BuildContext context) async {
         content: const Text('Notifications are off, so controls won\'t show in your notification bar'),
         action: SnackBarAction(
           label: 'Turn on',
-          onPressed: () => ch.invokeMethod('openPermission', {'key': 'notifications'}),
+          onPressed: () => NativeApi.openPermission('notifications'),
         ),
       ));
   } catch (_) {}

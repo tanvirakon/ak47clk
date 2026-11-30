@@ -1,10 +1,9 @@
 // lib/stopwatch_page.dart
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'clock_widgets.dart';
+import 'platform/native_api.dart';
 
 /// Stopwatch. State is timestamps stored natively, so it keeps counting with the app closed
 /// and can be controlled from its notification.
@@ -17,7 +16,6 @@ class StopwatchPage extends StatefulWidget {
 
 class _StopwatchPageState extends State<StopwatchPage>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  static const _ch = MethodChannel('com.example.ak47clk/alarm');
   bool _running = false;
   int _startedAt = 0; // epoch ms of last Start
   int _acc = 0; // ms banked before the last Start
@@ -33,12 +31,12 @@ class _StopwatchPageState extends State<StopwatchPage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _load();
-    clockChanged.addListener(_load); // pause / lap / reset from the notification
+    NativeApi.clockChanged.addListener(_load); // pause / lap / reset from the notification
   }
 
   @override
   void dispose() {
-    clockChanged.removeListener(_load);
+    NativeApi.clockChanged.removeListener(_load);
     WidgetsBinding.instance.removeObserver(this);
     _ticker.dispose();
     _elapsed.dispose();
@@ -53,18 +51,17 @@ class _StopwatchPageState extends State<StopwatchPage>
   /// State lives natively (so notification buttons work with the app closed).
   Future<void> _load() async {
     try {
-      final raw = await _ch.invokeMethod<String>('getStopwatch') ?? '{}';
-      final j = jsonDecode(raw) as Map<String, dynamic>;
-      if (j['init'] != true) {
+      final s = await NativeApi.getStopwatch();
+      if (!s.init) {
         await _migrateOld(); // first run after update: move old Dart-side state over
         return;
       }
       if (!mounted) return;
       setState(() {
-        _running = j['running'] == true;
-        _startedAt = (j['start'] as num?)?.toInt() ?? 0;
-        _acc = (j['acc'] as num?)?.toInt() ?? 0;
-        _laps = [for (final e in (j['laps'] as List? ?? [])) (e as num).toInt()];
+        _running = s.running;
+        _startedAt = s.start;
+        _acc = s.acc;
+        _laps = [...s.laps];
       });
       _elapsed.value = _now();
       if (_running && !_ticker.isActive) _ticker.start();
@@ -94,8 +91,7 @@ class _StopwatchPageState extends State<StopwatchPage>
   /// Push state to native (also updates the notification).
   Future<void> _save() async {
     try {
-      await _ch.invokeMethod('setStopwatch',
-          {'running': _running, 'start': _startedAt, 'acc': _acc, 'laps': _laps});
+      await NativeApi.setStopwatch(StopwatchState(running: _running, start: _startedAt, acc: _acc, laps: _laps));
     } catch (e) {
       debugPrint('setStopwatch failed: $e');
     }

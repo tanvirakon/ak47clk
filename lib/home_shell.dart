@@ -1,8 +1,7 @@
 // lib/home_shell.dart
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'alarm_page.dart';
-import 'clock_widgets.dart';
+import 'alarm/alarm_page.dart';
+import 'platform/native_api.dart';
 import 'settings_page.dart';
 import 'stats_page.dart';
 import 'stopwatch_page.dart';
@@ -25,11 +24,11 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void initState() {
     super.initState();
-    openTab.addListener(_onOpenTab);
+    NativeApi.openTab.addListener(_onOpenTab);
     // Opened by tapping the timer / stopwatch notification?
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       try {
-        final t = await const MethodChannel('com.example.ak47clk/alarm').invokeMethod<int>('takeOpenTab');
+        final t = await NativeApi.takeOpenTab();
         if (t != null && t >= 0) _goTo(t);
       } catch (_) {}
     });
@@ -37,7 +36,7 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   void dispose() {
-    openTab.removeListener(_onOpenTab);
+    NativeApi.openTab.removeListener(_onOpenTab);
     _pager.dispose();
     super.dispose();
   }
@@ -50,7 +49,8 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   void _onOpenTab() {
-    if (openTab.value >= 0) _goTo(openTab.value);
+    final t = NativeApi.openTab.value;
+    if (t >= 0) _goTo(t);
   }
 
   void _goTo(int i) {

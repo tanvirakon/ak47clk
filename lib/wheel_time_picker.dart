@@ -1,13 +1,12 @@
 // lib/wheel_time_picker.dart
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-
-const _tickChannel = MethodChannel('com.example.ak47clk/alarm');
+import 'platform/native_api.dart';
 
 /// Dial "tick": short click sound (native SoundPool, system volume) + light haptic.
 void _wheelTick() {
   HapticFeedback.selectionClick();
-  _tickChannel.invokeMethod('wheelTick').catchError((_) => null);
+  NativeApi.wheelTick();
 }
 
 /// Standalone looping number wheel (same look + tick as the time picker). Used by Timer.

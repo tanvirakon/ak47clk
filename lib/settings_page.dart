@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'buttons_page.dart';
 import 'clock_widgets.dart';
+import 'platform/native_api.dart';
 import 'theme_provider.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -15,7 +16,6 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  static const platform = MethodChannel('com.example.ak47clk/alarm');
   String _ringtoneName = '';
 
   @override
@@ -34,7 +34,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _loadRingtoneName() async {
     try {
-      final name = await platform.invokeMethod<String>('getRingtoneName');
+      final name = await NativeApi.getRingtoneName();
       if (mounted) setState(() => _ringtoneName = name ?? 'Default');
     } catch (_) {
       if (mounted) setState(() => _ringtoneName = 'Default');
@@ -54,9 +54,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
     if (choice == 'video') setState(() => _savingVideo = true);
     try {
-      final name = await platform.invokeMethod<String>(
-        choice == 'video' ? 'pickVideo' : 'pickRingtone',
-      );
+      final name = await (choice == 'video' ? NativeApi.pickVideo() : NativeApi.pickRingtone());
       if (name != null && mounted) setState(() => _ringtoneName = name);
     } catch (e) {
       // Never fail silently (PlatformException, MissingPluginException, ...)
@@ -246,7 +244,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _testAlarm() async {
     HapticFeedback.lightImpact();
     try {
-      await platform.invokeMethod('testAlarm', {'seconds': 10});
+      await NativeApi.testAlarm(seconds: 10);
       if (!mounted) return;
       setState(() => _testLeft = 10);
       _testTimer?.cancel();
