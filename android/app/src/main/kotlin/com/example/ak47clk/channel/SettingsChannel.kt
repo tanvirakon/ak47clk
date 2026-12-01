@@ -9,11 +9,12 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import com.example.ak47clk.ButtonPrefs
+import com.example.ak47clk.RingLog
 import com.example.ak47clk.RingtoneStore
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
-/** Ringtone / video picker and hardware-button prefs. MainActivity forwards onActivityResult here. */
+/** Ringtone / video / ring-screen-image pickers, hardware-button prefs and reset. MainActivity forwards onActivityResult here. */
 class SettingsChannel(private val activity: Activity) : ChannelHandler {
     private var pending: MethodChannel.Result? = null
 
@@ -37,6 +38,33 @@ class SettingsChannel(private val activity: Activity) : ChannelHandler {
                     addCategory(Intent.CATEGORY_OPENABLE)
                 }
                 Intent.createChooser(pick, "Choose alarm video")
+            }
+
+            "getImageName" -> result.success(RingtoneStore.imageName(activity))
+
+            "pickImage" -> launch(result, IMAGE_REQUEST, "IMAGE_ERROR", "No image picker") {
+                val pick = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    type = "image/*"
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                }
+                Intent.createChooser(pick, "Choose ring screen image")
+            }
+
+            "removeImage" -> {
+                RingtoneStore.removeImage(activity)
+                result.success(true)
+            }
+
+            // Ringtone, video, image and buttons back to defaults (dark mode / accent live in Dart).
+            "resetSettings" -> {
+                RingtoneStore.reset(activity)
+                ButtonPrefs.reset(activity)
+                result.success(true)
+            }
+
+            "setStreakCache" -> {
+                RingLog.saveStreakCache(activity, call.argument<String>("json") ?: "{}")
+                result.success(true)
             }
 
             "getButtons" -> result.success(ButtonPrefs.getJson(activity))
@@ -64,23 +92,28 @@ class SettingsChannel(private val activity: Activity) : ChannelHandler {
 
     /** Returns true if [requestCode] was one of ours. */
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
-        if (requestCode != RINGTONE_REQUEST && requestCode != VIDEO_REQUEST) return false
+        if (requestCode != RINGTONE_REQUEST && requestCode != VIDEO_REQUEST && requestCode != IMAGE_REQUEST) return false
         val res = pending ?: return true
         pending = null
 
-        if (requestCode == VIDEO_REQUEST) {
+        if (requestCode == VIDEO_REQUEST || requestCode == IMAGE_REQUEST) {
             val src = data?.data
             if (resultCode != Activity.RESULT_OK || src == null) { res.success(null); return true }
-            // Copy off the main thread (videos can be large), reply on main thread.
+            val video = requestCode == VIDEO_REQUEST
+            // Copy off the main thread (files can be large), reply on main thread.
             val app = activity.applicationContext
             val main = Handler(Looper.getMainLooper())
             Thread {
                 try {
-                    RingtoneStore.saveVideo(app, src)
-                    main.post { res.success(RingtoneStore.name(app)) }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Saving video failed", e)
-                    main.post { res.error("VIDEO_ERROR", "Could not save video", e.message) }
+                    if (video) RingtoneStore.saveVideo(app, src) else RingtoneStore.saveImage(app, src)
+                    val name = if (video) RingtoneStore.name(app) else RingtoneStore.imageName(app)
+                    main.post { res.success(name) }
+                } catch (e: Throwable) { // OutOfMemoryError on a huge image too
+                    Log.e(TAG, "Saving ${if (video) "video" else "image"} failed", e)
+                    main.post {
+                        if (video) res.error("VIDEO_ERROR", "Could not save video", e.message)
+                        else res.error("IMAGE_ERROR", "Could not use that image", e.message)
+                    }
                 }
             }.start()
             return true
@@ -103,5 +136,6 @@ class SettingsChannel(private val activity: Activity) : ChannelHandler {
         const val TAG = "SettingsChannel"
         const val RINGTONE_REQUEST = 4747
         const val VIDEO_REQUEST = 4748
+        const val IMAGE_REQUEST = 4749
     }
 }

@@ -81,6 +81,54 @@ void main() {
     expect(last7.last.$2?.clean, isTrue);
   });
 
+  group('grace day', () {
+    List<RingEvent> clean(int d) {
+      final r = at(d, 7, 0);
+      return [ev('ring', r, run: r), ev('off', r + 4000, run: r)];
+    }
+
+    List<RingEvent> sleepy(int d) {
+      final r = at(d, 7, 0);
+      return [ev('ring', r, run: r), ev('snooze', r + 1000, run: r),
+        ev('ring', r + 300000, run: r, snz: true), ev('off', r + 301000, run: r)];
+    }
+
+    test('one bad day keeps the streak', () {
+      final s = Stats.fromEvents([...clean(1), ...clean(2), ...sleepy(3), ...clean(4)], now: DateTime(2026, 11, 4, 12));
+      expect(s.streak, 3); // 1, 2, 4 (3 forgiven)
+      expect(s.graceDays, {DateTime(2026, 11, 3)});
+      expect(s.recentGrace, DateTime(2026, 11, 3));
+    });
+
+    test('two bad days within a week reset it', () {
+      final s = Stats.fromEvents([...clean(1), ...sleepy(2), ...clean(3), ...sleepy(5), ...clean(6)],
+          now: DateTime(2026, 11, 6, 12));
+      expect(s.streak, 1);
+      expect(s.bestStreak, 2);
+    });
+
+    test('a bad day a week after the last grace is forgiven again', () {
+      final s = Stats.fromEvents([...clean(1), ...sleepy(2), ...clean(3), ...sleepy(9), ...clean(10)],
+          now: DateTime(2026, 11, 10, 12));
+      expect(s.streak, 3);
+      expect(s.graceDays.length, 2);
+    });
+
+    test('a bad first day has no streak to protect', () {
+      final s = Stats.fromEvents([...sleepy(1), ...clean(2)], now: DateTime(2026, 11, 2, 12));
+      expect(s.streak, 1);
+      expect(s.graceDays, isEmpty);
+    });
+
+    test('streakIfCleanToday', () {
+      // Days 1-2 clean, nothing yet today (3): a clean today makes 3.
+      expect(Stats.fromEvents([...clean(1), ...clean(2)], now: DateTime(2026, 11, 3, 6)).streakIfCleanToday, 3);
+      // Today already logged sleepy: still answers "if today ends clean".
+      expect(Stats.fromEvents([...clean(1), ...clean(2), ...sleepy(3)], now: DateTime(2026, 11, 3, 9))
+          .streakIfCleanToday, 3);
+    });
+  });
+
   test('parses native json and skips broken entries', () {
     final list = RingEvent.listFromJson(
         '[{"t":5,"type":"ring","a":1,"g":2,"run":5,"single":false},{"bad":1}]');

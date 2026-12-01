@@ -12,6 +12,19 @@ import 'stats/stats_engine.dart';
 /// Runs in a background isolate (top-level so nothing from the widget is captured).
 Stats _crunch(String raw) => Stats.fromEvents(RingEvent.listFromJson(raw));
 
+/// Reads the ring log, crunches it off the UI thread, and refreshes the native streak cache
+/// (the "Good morning" screen after OFF can't run the stats engine itself).
+/// Also called by HomeShell on start / resume, so the cache is fresh even if the Stats tab is never opened.
+Future<Stats> loadStats() async {
+  final since = DateTime.now().subtract(const Duration(days: 400)).millisecondsSinceEpoch;
+  final s = await compute(_crunch, await NativeApi.getRingLog(since));
+  final today = Stats.dayOf(s.now);
+  final tomorrow = DateTime(today.year, today.month, today.day + 1);
+  NativeApi.setStreakCache({today: s.streakIfCleanToday, tomorrow: s.streakIfCleanOn(tomorrow)})
+      .catchError((_) {});
+  return s;
+}
+
 class StatsPage extends StatefulWidget {
   const StatsPage({super.key});
 
@@ -52,10 +65,8 @@ class _StatsPageState extends State<StatsPage> with WidgetsBindingObserver {
     }
     _loading = true;
     try {
-      final since = DateTime.now().subtract(const Duration(days: 400)).millisecondsSinceEpoch;
-      final raw = await NativeApi.getRingLog(since);
       // Parse + crunch a year of events off the UI thread so the tab never stutters.
-      final s = await compute(_crunch, raw);
+      final s = await loadStats();
       if (mounted) setState(() => _stats = s);
     } catch (_) {
       if (mounted && _stats == null) setState(() => _stats = Stats.fromEvents(const []));
@@ -89,7 +100,7 @@ class _StatsPageState extends State<StatsPage> with WidgetsBindingObserver {
                       _totals(s),
                       _section('This week', 'Rings per day', _weekChart(s)),
                       _section('Wake-up time', 'When you turned the alarm off · 14 days', _wakeChart(s)),
-                      _section('Last 10 weeks', 'Brighter = better morning', _heatmap(s)),
+                      _section('Last 10 weeks', 'Brighter = better morning · outlined = grace day', _heatmap(s)),
                       _section('Badges', '${s.badges.where((b) => b.unlocked).length} of ${s.badges.length} unlocked',
                           _badges(s)),
                     ],
@@ -144,14 +155,20 @@ class _StatsPageState extends State<StatsPage> with WidgetsBindingObserver {
                   ],
                 ),
               ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text('🔥 ${s.streak}', style: TextStyle(fontSize: 28, color: fg, fontWeight: FontWeight.w300)),
-                  Text(s.streak == 1 ? 'day streak' : 'days streak', style: TextStyle(color: _dim, fontSize: 13)),
-                  if (s.bestStreak > s.streak)
-                    Text('best ${s.bestStreak}', style: TextStyle(color: _dim, fontSize: 12)),
-                ],
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _streakSheet(s),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text('${s.streak}', style: TextStyle(fontSize: 28, color: fg, fontWeight: FontWeight.w300)),
+                    Text(s.streak == 1 ? 'day streak' : 'days streak', style: TextStyle(color: _dim, fontSize: 13)),
+                    if (s.bestStreak > s.streak)
+                      Text('best ${s.bestStreak}', style: TextStyle(color: _dim, fontSize: 12)),
+                    if (s.recentGrace != null)
+                      Text('grace day used this week', style: TextStyle(color: _dim, fontSize: 12)),
+                  ],
+                ),
               ),
             ],
           ),
@@ -326,7 +343,8 @@ class _StatsPageState extends State<StatsPage> with WidgetsBindingObserver {
                       final day = DateTime(start.year, start.month, start.day + w * 7 + d);
                       final st = s.day(day);
                       final future = day.isAfter(today);
-                      final c = future
+                      final grace = s.graceDays.contains(day); // hollow: forgiven, streak kept
+                      final c = future || grace
                           ? Colors.transparent
                           : st == null
                               ? _soft
@@ -341,7 +359,10 @@ class _StatsPageState extends State<StatsPage> with WidgetsBindingObserver {
                           decoration: BoxDecoration(
                             color: c,
                             borderRadius: BorderRadius.circular(5),
-                            border: day == today ? Border.all(color: accent, width: 1.5) : null,
+                            border: day == today || grace
+                                ? Border.all(color: grace && day != today ? accent.withValues(alpha: 0.6) : accent,
+                                    width: 1.5)
+                                : null,
                           ),
                         ),
                       );
@@ -413,6 +434,48 @@ class _StatsPageState extends State<StatsPage> with WidgetsBindingObserver {
     );
   }
 
+  /// How the streak works + where today stands.
+  void _streakSheet(Stats s) {
+    HapticFeedback.selectionClick();
+    final today = s.day(DateTime.now());
+    final String status;
+    if (today == null) {
+      status = 'No alarm today yet.';
+    } else if (today.clean) {
+      status = 'Today counts: every alarm was turned off on its first ring.';
+    } else if (s.graceDays.contains(today.date)) {
+      status = 'Today wasn\'t clean, but your grace day kept the streak going.';
+    } else {
+      status = 'Today wasn\'t clean, so the streak starts again with your next clean morning.';
+    }
+    showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('${s.streak} ${s.streak == 1 ? 'day' : 'days'} streak',
+                  style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 12),
+              Text(status, style: TextStyle(color: accentOf(context))),
+              const SizedBox(height: 12),
+              Text(
+                'A clean day: every alarm that day is turned off on its first ring, with no snooze. '
+                'For a series, switch it off in the app before its next alarm rings.\n\n'
+                'Days without alarms are skipped. One non-clean day per week is forgiven as a grace day.',
+                style: TextStyle(color: _dim, height: 1.4),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   void _daySheet(DateTime day, DayStats? d) {
     HapticFeedback.selectionClick();
     final t = DateFormat('h:mm a');
@@ -428,7 +491,11 @@ class _StatsPageState extends State<StatsPage> with WidgetsBindingObserver {
             children: [
               Text(DateFormat('EEEE, d MMMM').format(day), style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 4),
-              Text(d == null ? 'No alarms rang' : '${d.score} points${d.clean ? ' · clean morning ✨' : ''}',
+              Text(
+                  d == null
+                      ? 'No alarms rang'
+                      : '${d.score} points${d.clean ? ' · clean morning' : ''}'
+                          '${(_stats?.graceDays.contains(d.date) ?? false) ? ' · grace day, streak kept' : ''}',
                   style: TextStyle(color: _dim)),
               const SizedBox(height: 12),
               if (d != null)

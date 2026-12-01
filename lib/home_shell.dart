@@ -16,14 +16,24 @@ class HomeShell extends StatefulWidget {
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _tab = 0;
   final _pager = PageController();
   bool _jumping = false;
 
+  /// Keeps the native streak cache (shown on the ring screen after OFF) fresh. Never throws.
+  void _refreshStreakCache() => loadStats().then((_) {}, onError: (_) {});
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refreshStreakCache();
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _refreshStreakCache();
     NativeApi.openTab.addListener(_onOpenTab);
     // Opened by tapping the timer / stopwatch notification?
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -36,6 +46,7 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     NativeApi.openTab.removeListener(_onOpenTab);
     _pager.dispose();
     super.dispose();

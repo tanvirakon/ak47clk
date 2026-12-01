@@ -86,6 +86,56 @@ object RingLog {
         return arr.toString()
     }
 
+    /** What the "Good morning" screen needs about the run [alarmId] belongs to. */
+    data class RunInfo(val single: Boolean, val snoozed: Boolean)
+
+    /**
+     * Run info for the alarm being turned off, or null for timer / test / unknown alarms.
+     * Reads only the tail of the log (a run's events are always recent), so it's cheap on the main thread.
+     */
+    fun runInfo(c: Context, alarmId: Int): RunInfo? {
+        if (!loggable(alarmId)) return null
+        return try {
+            val g = AlarmStore.findByAlarmId(c, alarmId) ?: return null
+            val a = g.alarms.first { it.id == alarmId }
+            val run = runStart(g, a)
+            var snoozed = false
+            synchronized(this) {
+                val f = file(c)
+                if (f.exists()) java.io.RandomAccessFile(f, "r").use { raf ->
+                    val from = maxOf(0L, raf.length() - 16 * 1024)
+                    val bytes = ByteArray((raf.length() - from).toInt())
+                    raf.seek(from)
+                    raf.readFully(bytes)
+                    String(bytes).lineSequence().forEach { line ->
+                        try {
+                            val o = JSONObject(line)
+                            if (o.optString("type") == "snooze" && o.optInt("g") == g.id && o.optLong("run") == run) snoozed = true
+                        } catch (_: Exception) {} // partial first line of the tail, or a broken line
+                    }
+                }
+            }
+            RunInfo(g.single || g.alarms.size == 1, snoozed)
+        } catch (e: Exception) {
+            Log.e(TAG, "runInfo failed", e)
+            null
+        }
+    }
+
+    // ---- streak cache: Dart's stats engine writes "yyyy-MM-dd" -> streak if that day ends clean ----
+    private const val STREAK_PREF = "streak_cache"
+
+    fun saveStreakCache(c: Context, json: String) {
+        c.getSharedPreferences(STREAK_PREF, Context.MODE_PRIVATE).edit().putString("json", json).apply()
+    }
+
+    /** Streak to show if today ends clean, or null if the app hasn't computed it for today. */
+    fun streakIfCleanToday(c: Context): Int? = try {
+        val json = c.getSharedPreferences(STREAK_PREF, Context.MODE_PRIVATE).getString("json", null)
+        val key = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        json?.let { JSONObject(it) }?.takeIf { it.has(key) }?.getInt(key)
+    } catch (_: Exception) { null }
+
     /** Once a day drop events older than ~13 months. */
     private fun trimIfDue(c: Context, now: Long) {
         val p = c.getSharedPreferences(TRIM_PREF, Context.MODE_PRIVATE)

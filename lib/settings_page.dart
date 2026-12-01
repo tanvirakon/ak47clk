@@ -22,6 +22,7 @@ class _SettingsPageState extends State<SettingsPage> {
   void initState() {
     super.initState();
     _loadRingtoneName();
+    _loadImageName();
     _loadButtons();
   }
 
@@ -43,13 +44,103 @@ class _SettingsPageState extends State<SettingsPage> {
 
   bool _savingVideo = false;
 
+  /// Ring screen image name, null = none.
+  String? _imageName;
+  bool _savingImage = false;
+
+  /// Native labels video ringtones "Video: name" (RingtoneStore.name).
+  bool get _videoMode => _ringtoneName.startsWith('Video:');
+
+  Future<void> _loadImageName() async {
+    try {
+      final name = await NativeApi.getImageName();
+      if (mounted) setState(() => _imageName = name);
+    } catch (_) {}
+  }
+
+  Future<String?> _chooseFrom(String title, List<(IconData, String, String, String)> options) =>
+      showModalBottomSheet<String>(
+        context: context,
+        backgroundColor: Colors.transparent,
+        builder: (ctx) => _optionsSheet(ctx, title, options),
+      );
+
+  /// No image yet: open the picker. Otherwise ask Change or Remove.
+  Future<void> _pickImage() async {
+    if (_imageName != null) {
+      final choice = await _chooseFrom('Ring screen image', [
+        (Icons.image_outlined, 'Change image', 'Pick another picture', 'change'),
+        (Icons.delete_outline_rounded, 'Remove image', 'Back to the plain ring screen', 'remove'),
+      ]);
+      if (choice == null) return;
+      if (choice == 'remove') {
+        await NativeApi.removeImage();
+        if (mounted) setState(() => _imageName = null);
+        return;
+      }
+    }
+    setState(() => _savingImage = true);
+    try {
+      final name = await NativeApi.pickImage();
+      if (name != null && mounted) setState(() => _imageName = name);
+    } catch (e) {
+      final msg = e is PlatformException ? (e.message ?? 'Could not use that image') : 'Could not open picker.';
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    } finally {
+      if (mounted) setState(() => _savingImage = false);
+    }
+  }
+
+  /// Confirm, then reset everything except dark mode.
+  Future<void> _reset(ThemeProvider tp) async {
+    const items = [
+      'Alarm ringtone → system default',
+      'Alarm video → removed',
+      'Ring screen image → removed',
+      'Buttons while ringing → nothing',
+      'Accent colour → Blue',
+    ];
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Reset settings?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final s in items)
+              Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Text('•  $s')),
+            const SizedBox(height: 12),
+            const Text('Saved video and image files are deleted. Dark mode and your alarms stay as they are.',
+                style: TextStyle(fontSize: 13)),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Reset')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await NativeApi.resetSettings();
+      await tp.setAccent(0);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Reset failed: $e')));
+      }
+      return;
+    }
+    await Future.wait([_loadRingtoneName(), _loadImageName(), _loadButtons()]);
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Settings reset')));
+  }
+
   /// Ask Tone or Video, then open the matching native picker.
   Future<void> _pickRingtone() async {
-    final choice = await showModalBottomSheet<String>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => _sourceSheet(ctx),
-    );
+    final choice = await _chooseFrom('Alarm ringtone', [
+      (Icons.music_note_outlined, 'Tone', 'System alarm sounds', 'tone'),
+      (Icons.movie_outlined, 'Video', 'Plays fullscreen with sound', 'video'),
+    ]);
     if (choice == null) return;
 
     if (choice == 'video') setState(() => _savingVideo = true);
@@ -69,7 +160,7 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
-  Widget _sourceSheet(BuildContext ctx) {
+  Widget _optionsSheet(BuildContext ctx, String title, List<(IconData, String, String, String)> options) {
     final isDark = Theme.of(ctx).brightness == Brightness.dark;
     final dim = isDark ? Colors.white54 : Colors.black54;
     Widget option(IconData icon, String title, String sub, String value) => ListTile(
@@ -95,11 +186,10 @@ class _SettingsPageState extends State<SettingsPage> {
               padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: Text('Alarm ringtone', style: TextStyle(color: dim, fontSize: 14)),
+                child: Text(title, style: TextStyle(color: dim, fontSize: 14)),
               ),
             ),
-            option(Icons.music_note_outlined, 'Tone', 'System alarm sounds', 'tone'),
-            option(Icons.movie_outlined, 'Video', 'Plays fullscreen with sound', 'video'),
+            for (final (icon, t, sub, value) in options) option(icon, t, sub, value),
           ],
         ),
       ),
@@ -129,7 +219,7 @@ class _SettingsPageState extends State<SettingsPage> {
             style: TextStyle(fontSize: 34, fontWeight: FontWeight.w400),
           ),
           const SizedBox(height: 32),
-          _sectionHeader('DISPLAY', dim),
+          _sectionHeader('Display', dim),
           _row(
             title: 'Dark mode',
             trailing: BouncySwitch(
@@ -145,36 +235,19 @@ class _SettingsPageState extends State<SettingsPage> {
           const SizedBox(height: 16),
           Divider(color: dim.withValues(alpha: 0.3)),
           const SizedBox(height: 16),
-          _sectionHeader('GENERAL SETTINGS', dim),
+          _sectionHeader('Ringing', dim),
           _row(
             title: 'Alarm ringtone',
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 160),
-                  child: _savingVideo
-                      ? const Align(
-                          alignment: Alignment.centerRight,
-                          child: SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                        )
-                      : Text(
-                          _ringtoneName,
-                          textAlign: TextAlign.right,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: dim, fontSize: 14),
-                        ),
-                ),
-                const SizedBox(width: 4),
-                Icon(Icons.chevron_right, color: dim),
-              ],
-            ),
+            trailing: _valueTrailing(_ringtoneName, _savingVideo, dim),
             onTap: _pickRingtone,
+          ),
+          _row(
+            title: 'Ring screen image',
+            subtitle: _videoMode
+                ? (_imageName == null ? 'Not used while a video is the ringtone' : 'Hidden while a video is the ringtone')
+                : 'Shown behind the ring screen',
+            trailing: _valueTrailing(_imageName ?? 'None', _savingImage, dim),
+            onTap: _pickImage,
           ),
           _row(
             title: 'Buttons while ringing',
@@ -185,6 +258,10 @@ class _SettingsPageState extends State<SettingsPage> {
               _loadButtons();
             },
           ),
+          const SizedBox(height: 16),
+          Divider(color: dim.withValues(alpha: 0.3)),
+          const SizedBox(height: 16),
+          _sectionHeader('More', dim),
           _row(
             title: 'Test alarm',
             subtitle: _testLeft > 0
@@ -192,6 +269,12 @@ class _SettingsPageState extends State<SettingsPage> {
                 : 'Rings in 10 seconds. You may lock your phone.',
             trailing: _testCountdown(theme.colorScheme.primary),
             onTap: _testLeft > 0 ? () {} : _testAlarm,
+          ),
+          _row(
+            title: 'Reset settings',
+            subtitle: 'Ringtone, video, image, buttons and accent colour. Not dark mode.',
+            trailing: Icon(Icons.restart_alt_rounded, color: dim),
+            onTap: () => _reset(themeProvider),
           ),
           const SizedBox(height: 24),
         ],
@@ -302,11 +385,35 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  /// Current value (or a spinner while a file is being saved) + chevron.
+  Widget _valueTrailing(String value, bool busy, Color dim) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 160),
+            child: busy
+                ? const Align(
+                    alignment: Alignment.centerRight,
+                    child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                  )
+                : Text(
+                    value,
+                    textAlign: TextAlign.right,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: dim, fontSize: 14),
+                  ),
+          ),
+          const SizedBox(width: 4),
+          Icon(Icons.chevron_right, color: dim),
+        ],
+      );
+
   Widget _sectionHeader(String text, Color color) => Padding(
         padding: const EdgeInsets.only(bottom: 8),
         child: Text(
           text,
-          style: TextStyle(color: color, fontSize: 13, letterSpacing: 1),
+          style: TextStyle(color: color, fontSize: 14, fontWeight: FontWeight.w500),
         ),
       );
 

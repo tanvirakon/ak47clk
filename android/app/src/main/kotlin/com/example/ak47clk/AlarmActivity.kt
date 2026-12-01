@@ -96,7 +96,7 @@ class AlarmActivity : AppCompatActivity() {
             startVideo()
             if (AlarmService.getInstance() == null) startVibration()
         } else {
-            startPulse()
+            if (!showImage()) startPulse()
             // AlarmService already plays sound + vibration; only play here if it isn't running
             // (otherwise the ringtone plays twice, slightly offset = echo).
             if (AlarmService.getInstance() == null) {
@@ -281,10 +281,42 @@ class AlarmActivity : AppCompatActivity() {
         findViewById<View>(R.id.videoView).visibility = View.GONE
         findViewById<View>(R.id.scrimTop).visibility = View.GONE
         findViewById<View>(R.id.scrimBottom).visibility = View.GONE
-        findViewById<View>(R.id.pulseRing1).visibility = View.VISIBLE
-        findViewById<View>(R.id.pulseRing2).visibility = View.VISIBLE
-        startPulse()
+        if (!showImage()) {
+            findViewById<View>(R.id.pulseRing1).visibility = View.VISIBLE
+            findViewById<View>(R.id.pulseRing2).visibility = View.VISIBLE
+            startPulse()
+        }
         if (AlarmService.getInstance() == null) startAlarmSound()
+    }
+
+    /**
+     * Ring screen image (Settings > Ring screen image) as a fullscreen background with the same scrims as video.
+     * Returns false if there is none or it can't be loaded (then the normal pulse look is used).
+     */
+    private fun showImage(): Boolean {
+        if (!RingtoneStore.hasImage(this)) return false
+        val bmp = try {
+            // Saved already downscaled; still sample down on small screens to save memory.
+            val f = RingtoneStore.imageFile(this).path
+            val b = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(f, b)
+            val screen = maxOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)
+            var sample = 1
+            while (maxOf(b.outWidth, b.outHeight) / (sample * 2) >= screen) sample *= 2
+            android.graphics.BitmapFactory.decodeFile(f, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+        } catch (e: Throwable) {
+            Log.e("AlarmActivity", "Ring image failed", e)
+            null
+        } ?: return false
+        findViewById<android.widget.ImageView>(R.id.imageView).apply {
+            setImageBitmap(bmp)
+            visibility = View.VISIBLE
+        }
+        findViewById<View>(R.id.scrimTop).visibility = View.VISIBLE
+        findViewById<View>(R.id.scrimBottom).visibility = View.VISIBLE
+        findViewById<View>(R.id.pulseRing1).visibility = View.GONE
+        findViewById<View>(R.id.pulseRing2).visibility = View.GONE
+        return true
     }
     
     private val pulseAnimators = mutableListOf<android.animation.Animator>()
@@ -447,6 +479,7 @@ class AlarmActivity : AppCompatActivity() {
      */
     private fun dismissAlarm(hour: Int, minute: Int, log: Boolean = true) {
         Log.d("AlarmActivity", "Dismissing alarm for $hour:$minute")
+        buttonDone = true // the greeting may stay a moment: hardware buttons must not turn it off twice
         if (log) RingLog.log(this, "off", ringAlarmId)
 
         // Stop the service's tone/vibration right now, then local sound/video.
@@ -467,7 +500,43 @@ class AlarmActivity : AppCompatActivity() {
             }
         }, 100)
 
-        finish()
+        if (log) showGreetingThenFinish() else finish()
+    }
+
+    private var closing = false
+
+    /**
+     * A moment of reward right after getting up: "Good morning" + an always-positive line, then close.
+     * Sound is already off; tapping closes it at once. Timer / test alarms just close.
+     */
+    private fun showGreetingThenFinish() {
+        val info = RingLog.runInfo(this, ringAlarmId)
+        val overlay = findViewById<View>(R.id.greetingOverlay)
+        if (info == null || overlay == null) { finish(); return }
+
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        findViewById<TextView>(R.id.greetingTitle).text = when (hour) {
+            in 4..11 -> "Good morning"
+            in 12..16 -> "Good afternoon"
+            else -> "Good evening"
+        }
+        findViewById<TextView>(R.id.greetingSub).text = when {
+            !info.single -> "Turn the series off in the app\nto make it a clean morning"
+            info.snoozed -> "You're up. Have a good day"
+            else -> RingLog.streakIfCleanToday(this)?.takeIf { it > 0 }
+                ?.let { "Up on the first ring\n$it-day streak" }
+                ?: "Up on the first ring"
+        }
+
+        fun close() {
+            if (closing) return
+            closing = true
+            finish()
+        }
+        overlay.setOnClickListener { close() }
+        overlay.visibility = View.VISIBLE
+        overlay.animate().alpha(1f).setDuration(220).start()
+        overlay.postDelayed({ close() }, 1800)
     }
 
     private fun stopAlarm() {

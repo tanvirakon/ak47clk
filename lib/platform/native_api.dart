@@ -151,6 +151,28 @@ abstract final class NativeApi {
   /// Opens a video picker and copies the file; returns the new name, or null if cancelled.
   static Future<String?> pickVideo() => channel.invokeMethod<String>('pickVideo');
 
+  /// Streaks for the native "Good morning" screen: day -> streak if that day ends clean.
+  /// Native looks up the day of the OFF (yyyy-MM-dd) and shows nothing if it's missing.
+  static Future<void> setStreakCache(Map<DateTime, int> ifClean) => channel.invokeMethod('setStreakCache', {
+        'json': jsonEncode({
+          for (final e in ifClean.entries)
+            '${e.key.year}-${e.key.month.toString().padLeft(2, '0')}-${e.key.day.toString().padLeft(2, '0')}':
+                e.value,
+        }),
+      });
+
+  /// Ring screen image name, or null if none is set.
+  static Future<String?> getImageName() => channel.invokeMethod<String>('getImageName');
+
+  /// Opens an image picker and stores a resized copy; returns the new name, or null if cancelled.
+  static Future<String?> pickImage() => channel.invokeMethod<String>('pickImage');
+
+  /// Removes the ring screen image and deletes its file.
+  static Future<void> removeImage() => channel.invokeMethod('removeImage');
+
+  /// Ringtone, video, image and ring buttons back to defaults; stored media files are deleted.
+  static Future<void> resetSettings() => channel.invokeMethod('resetSettings');
+
   /// Hardware button actions while ringing: key -> action value.
   static Future<Map<String, dynamic>> getButtons() async => _obj(await channel.invokeMethod<String>('getButtons'));
 

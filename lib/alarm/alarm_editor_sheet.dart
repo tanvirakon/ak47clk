@@ -81,12 +81,13 @@ class _EditorCardState extends State<_EditorCard> {
       context,
       initialTime: isFrom ? d.from : d.to,
       title: isFrom ? 'Start time' : 'End time',
+      ringDays: isFrom ? d.days : null, // the series starts ringing at From
     );
     if (picked != null) setState(() => isFrom ? d.from = picked : d.to = picked);
   }
 
   Future<void> _pickSingle() async {
-    final picked = await showWheelTimePicker(context, initialTime: d.singleTime, title: 'Alarm time');
+    final picked = await showWheelTimePicker(context, initialTime: d.singleTime, title: 'Alarm time', ringDays: d.days);
     if (picked != null) setState(() => d.singleTime = picked);
   }
 
@@ -99,6 +100,7 @@ class _EditorCardState extends State<_EditorCard> {
 
     final singleBody = <Widget>[
       Center(child: _TimeTile(label: 'Rings at', t: d.singleTime, onTap: _pickSingle, fg: fg, dim: dim, big: true)),
+      Center(child: _ringsIn(d.singleTime, accent)),
       const SizedBox(height: 16),
       _repeatPicker(isDark, accent, fg, dim),
     ];
@@ -111,6 +113,7 @@ class _EditorCardState extends State<_EditorCard> {
           Expanded(child: _TimeTile(label: 'To', t: d.to, onTap: () => _pick(false), fg: fg, dim: dim)),
         ],
       ),
+      Center(child: _ringsIn(d.from, accent)),
       const SizedBox(height: 20),
       Text('Repeat every', style: TextStyle(color: dim, fontSize: 14)),
       const SizedBox(height: 10),
@@ -206,6 +209,18 @@ class _EditorCardState extends State<_EditorCard> {
           ),
         ),
       ),
+    );
+  }
+
+  /// "Rings in 7h 20m · tomorrow 6:30 AM", live as time / days change. Shows how much sleep you'll get.
+  Widget _ringsIn(TimeOfDay t, Color accent) {
+    final now = DateTime.now();
+    final at = AlarmGroup.nextRing(t.hour, t.minute, d.days, now);
+    final text = 'Rings ${AlarmGroup.inText(at.difference(now))} · '
+        '${AlarmGroup.dayWord(at)} ${AlarmGroup.fmt(at.hour, at.minute)}';
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Text(text, style: TextStyle(color: accent, fontSize: 13)),
     );
   }
 

@@ -70,8 +70,31 @@ class AlarmCard extends StatelessWidget {
     }
     subtitle += ' · ${repeatSub(group)}';
 
+    final timeStyle = TextStyle(fontSize: 34, fontWeight: FontWeight.w300, color: bright ? fg : dim);
+    final periodStyle = TextStyle(fontSize: 13, color: dim);
+    // Same visual weight as a single alarm: "6:00 AM – 7:00 AM" big, details below.
+    final Widget title = group.isInterval
+        ? FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                for (final (i, (h, m)) in [(group.fromHour!, group.fromMinute!), (group.toHour!, group.toMinute!)]
+                    .indexed) ...[
+                  if (i == 1) Text(' – ', style: timeStyle.copyWith(color: dim)),
+                  Text(DateFormat('h:mm').format(DateTime(2000, 1, 1, h, m)), style: timeStyle),
+                  const SizedBox(width: 4),
+                  Text(DateFormat('a').format(DateTime(2000, 1, 1, h, m)), style: periodStyle),
+                ],
+              ],
+            ),
+          )
+        : Text(group.title, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w300, color: bright ? fg : dim));
+
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 18, 12, 18),
+      padding: const EdgeInsets.fromLTRB(20, 14, 12, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -81,12 +104,21 @@ class AlarmCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(group.title, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w300, color: bright ? fg : dim)),
-                    const SizedBox(height: 4),
-                    Text(subtitle, style: TextStyle(color: group.isSnoozed ? accentOf(context) : dim, fontSize: 13)),
+                    title,
+                    const SizedBox(height: 2),
+                    Text(subtitle,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: group.isSnoozed ? accentOf(context) : dim, fontSize: 13)),
                   ],
                 ),
               ),
+              if (!selecting)
+                AnimatedRotation(
+                  turns: group.isExpanded ? 0.5 : 0,
+                  duration: const Duration(milliseconds: 200),
+                  child: Icon(Icons.expand_more_rounded, color: dim),
+                ),
               _trailing(),
             ],
           ),
@@ -123,15 +155,19 @@ class AlarmCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: [
-                    Text(DateFormat('h:mm').format(dt),
-                        style: TextStyle(fontSize: 38, fontWeight: FontWeight.w300, color: bright ? fg : dim)),
-                    const SizedBox(width: 6),
-                    Text(DateFormat('a').format(dt), style: TextStyle(fontSize: 14, color: dim)),
-                  ],
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Text(DateFormat('h:mm').format(dt),
+                          style: TextStyle(fontSize: 38, fontWeight: FontWeight.w300, color: bright ? fg : dim)),
+                      const SizedBox(width: 6),
+                      Text(DateFormat('a').format(dt), style: TextStyle(fontSize: 14, color: dim)),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 2),
                 // Picked weekdays read faster as a letter row; status text (snooze/skip/Once/Daily) stays text.
@@ -146,7 +182,13 @@ class AlarmCard extends StatelessWidget {
                                 maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: dim, fontSize: 13)),
                           ),
                         ),
-                      Opacity(opacity: bright ? 1 : 0.5, child: _DayLetters(days: group.days, dim: dim)),
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Opacity(opacity: bright ? 1 : 0.5, child: _DayLetters(days: group.days, dim: dim)),
+                        ),
+                      ),
                     ],
                   )
                 else

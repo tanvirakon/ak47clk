@@ -14,6 +14,15 @@
         android:layout_height="match_parent"
         android:visibility="gone" />
 
+    <!-- Ring screen image (tone mode only; a video overrides it) -->
+    <ImageView
+        android:id="@+id/imageView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop"
+        android:visibility="gone" />
+
     <View
         android:id="@+id/scrimTop"
         android:layout_width="match_parent"
@@ -209,4 +218,46 @@
                 android:textSize="16sp" />
         </LinearLayout>
     </LinearLayout>
+
+    <!-- "Good morning" card shown for a moment after OFF (tap closes it right away) -->
+    <FrameLayout
+        android:id="@+id/greetingOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:alpha="0"
+        android:background="@drawable/bg_alarm_gradient"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:paddingHorizontal="32dp">
+
+            <TextView
+                android:id="@+id/greetingTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-thin"
+                android:gravity="center"
+                android:text="Good morning"
+                android:textColor="#FFFFFF"
+                android:textSize="40sp" />
+
+            <TextView
+                android:id="@+id/greetingSub"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:fontFamily="sans-serif-light"
+                android:gravity="center"
+                android:lineSpacingExtra="4dp"
+                android:textColor="#B3FFFFFF"
+                android:textSize="16sp" />
+        </LinearLayout>
+    </FrameLayout>
 </FrameLayout>

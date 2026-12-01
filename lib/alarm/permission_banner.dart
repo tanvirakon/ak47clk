@@ -18,10 +18,11 @@ const permissionInfo = <String, (IconData, String, String)>{
 class PermissionBanner extends StatelessWidget {
   final String permission;
 
-  /// Called shortly after the settings screen was opened (system dialogs may not trigger a resume).
-  final VoidCallback onRecheck;
+  /// Called right after the settings screen / system dialog was opened, so the page can watch for the change
+  /// (dialogs like the battery one don't always trigger an app resume).
+  final VoidCallback onOpened;
 
-  const PermissionBanner({super.key, required this.permission, required this.onRecheck});
+  const PermissionBanner({super.key, required this.permission, required this.onOpened});
 
   @override
   Widget build(BuildContext context) {
@@ -37,7 +38,7 @@ class PermissionBanner extends StatelessWidget {
           borderRadius: BorderRadius.circular(20),
           onTap: () async {
             await NativeApi.openPermission(permission);
-            Future.delayed(const Duration(seconds: 1), onRecheck);
+            onOpened();
           },
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),

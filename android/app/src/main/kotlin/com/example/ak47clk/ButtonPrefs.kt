@@ -25,6 +25,9 @@ object ButtonPrefs {
         if (key in KEYS && value in VALUES) prefs(c).edit().putString(key, value).apply()
     }
 
+    /** All buttons back to "nothing". */
+    fun reset(c: Context) = prefs(c).edit().clear().apply()
+
     fun getJson(c: Context): String = JSONObject().apply { KEYS.forEach { put(it, get(c, it)) } }.toString()
 
     /** "snooze10" -> 10, else null. */

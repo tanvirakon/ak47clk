@@ -30,6 +30,8 @@ class MyApp extends StatelessWidget {
             darkTheme: _buildDarkTheme(themeProvider.accent.dark),
             themeMode: themeProvider.isDarkMode ? ThemeMode.dark : ThemeMode.light,
             home: const HomeShell(),
+            // Respect the phone's font size, but cap it: the tab bar, dial and wheel pickers are fixed geometry.
+            builder: (context, child) => MediaQuery.withClampedTextScaling(maxScaleFactor: 1.4, child: child!),
           );
         },
       ),

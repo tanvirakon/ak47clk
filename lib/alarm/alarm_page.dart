@@ -52,6 +52,7 @@ class _AlarmPageState extends State<AlarmPage> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _heroTick?.cancel();
+    _permWatch?.cancel();
     alarmSelecting.value = false;
     super.dispose();
   }
@@ -61,6 +62,10 @@ class _AlarmPageState extends State<AlarmPage> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _checkPermissions();
+      // Some phones report the new state a moment late; look once more.
+      Future.delayed(const Duration(milliseconds: 800), () {
+        if (mounted) _checkPermissions();
+      });
       _loadAlarms(); // a single alarm may have rung and switched itself off
     }
   }
@@ -72,13 +77,28 @@ class _AlarmPageState extends State<AlarmPage> with WidgetsBindingObserver {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
-  Future<void> _checkPermissions() async {
+  /// Re-reads missing permissions. Returns true if the list changed.
+  Future<bool> _checkPermissions() async {
     try {
       final list = (await NativeApi.missingPermissions()).where(permissionInfo.containsKey).toList();
       if (mounted && list.join(',') != _missingPerms.join(',')) {
         setState(() => _missingPerms = list);
+        return true;
       }
     } catch (_) {}
+    return false;
+  }
+
+  Timer? _permWatch;
+
+  /// A banner was tapped. Some screens are dialogs over the app (e.g. battery) and closing them doesn't
+  /// resume the app, so poll every second for up to 30 s and stop as soon as the list changes.
+  void _watchPermissions() {
+    _permWatch?.cancel();
+    var ticks = 0;
+    _permWatch = Timer.periodic(const Duration(seconds: 1), (t) async {
+      if (!mounted || ++ticks > 30 || await _checkPermissions()) t.cancel();
+    });
   }
 
   Future<void> _loadAlarms() async {
@@ -200,10 +220,10 @@ class _AlarmPageState extends State<AlarmPage> with WidgetsBindingObserver {
       await _loadAlarms();
       final g = _alarmGroups.where((g) => g.id == id).firstOrNull;
       final now = DateTime.now();
-      var at = DateTime(now.year, now.month, now.day, d.singleTime.hour, d.singleTime.minute);
-      if (!at.isAfter(now)) at = at.add(const Duration(days: 1));
-      if (g?.nextAt != null) at = DateTime.fromMillisecondsSinceEpoch(g!.nextAt!); // respects repeat days
-      _toast('Alarm ${_inText(at.difference(now))}');
+      final at = g?.nextAt != null
+          ? DateTime.fromMillisecondsSinceEpoch(g!.nextAt!) // native also knows skips
+          : AlarmGroup.nextRing(d.singleTime.hour, d.singleTime.minute, d.days, now);
+      _toast('Alarm ${AlarmGroup.inText(at.difference(now))}');
     } catch (e) {
       _toast('Failed to set alarm: $e');
     }
@@ -334,20 +354,12 @@ class _AlarmPageState extends State<AlarmPage> with WidgetsBindingObserver {
         continue;
       }
       for (final a in g.alarms) {
-        var t = DateTime(now.year, now.month, now.day, a.hour, a.minute);
-        if (!t.isAfter(now)) t = t.add(const Duration(days: 1));
+        // Approximation for series (native uses the run's start day); only until native's nextAt arrives.
+        final t = AlarmGroup.nextRing(a.hour, a.minute, g.days, now);
         if (best == null || t.isBefore(best)) best = t;
       }
     }
     return best;
-  }
-
-  /// "in 5 min" / "in 3h 20m" / "in 2d 4h"
-  static String _inText(Duration d) {
-    final days = d.inDays, h = d.inHours % 24, m = d.inMinutes % 60;
-    if (days > 0) return 'in ${days}d ${h}h';
-    if (h == 0) return 'in ${m == 0 ? 1 : m} min';
-    return 'in ${h}h ${m}m';
   }
 
   /// Top of the Alarm tab: big "time until next ring", then the actual day + time.
@@ -380,15 +392,19 @@ class _AlarmPageState extends State<AlarmPage> with WidgetsBindingObserver {
           children: [
             Text(lead, style: TextStyle(color: dim, fontSize: 15)),
             const SizedBox(height: 2),
-            Text(big,
-                style: TextStyle(
-                  fontSize: 46,
-                  height: 1.1,
-                  fontWeight: FontWeight.w300,
-                  letterSpacing: -1,
-                  color: next == null ? dim : fg,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                )),
+            FittedBox(
+              fit: BoxFit.scaleDown, // large phone font sizes
+              alignment: Alignment.centerLeft,
+              child: Text(big,
+                  style: TextStyle(
+                    fontSize: 46,
+                    height: 1.1,
+                    fontWeight: FontWeight.w300,
+                    letterSpacing: -1,
+                    color: next == null ? dim : fg,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  )),
+            ),
             const SizedBox(height: 4),
             Text(foot, style: TextStyle(color: next == null ? dim : accentOf(context), fontSize: 15)),
           ],
@@ -420,7 +436,7 @@ class _AlarmPageState extends State<AlarmPage> with WidgetsBindingObserver {
               else
                 _hero(theme.colorScheme.onSurface, dim),
               if (!_selecting) ...[
-                for (final key in _missingPerms) PermissionBanner(permission: key, onRecheck: _checkPermissions),
+                for (final key in _missingPerms) PermissionBanner(permission: key, onOpened: _watchPermissions),
                 if (_missingPerms.isNotEmpty) const SizedBox(height: 4),
               ],
               Expanded(child: _buildAlarmsList()),

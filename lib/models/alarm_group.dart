@@ -75,6 +75,25 @@ class AlarmGroup {
     return DateFormat('EEE').format(t);
   }
 
+  /// Next time [hour]:[minute] rings after [now] on the picked [days] (0 = once: today, else tomorrow).
+  /// Same rule as native nextTrigger, without skips (for the editor preview).
+  static DateTime nextRing(int hour, int minute, int days, DateTime now) {
+    for (var i = 0; i < 8; i++) {
+      final t = DateTime(now.year, now.month, now.day + i, hour, minute);
+      if (!t.isAfter(now)) continue;
+      if (days == 0 || days & (1 << (t.weekday % 7)) != 0) return t;
+    }
+    return DateTime(now.year, now.month, now.day + 1, hour, minute); // unreachable for valid masks
+  }
+
+  /// "in 5 min" / "in 3h 20m" / "in 2d 4h"
+  static String inText(Duration d) {
+    final days = d.inDays, h = d.inHours % 24, m = d.inMinutes % 60;
+    if (days > 0) return 'in ${days}d ${h}h';
+    if (h == 0) return 'in ${m == 0 ? 1 : m} min';
+    return 'in ${h}h ${m}m';
+  }
+
   /// True if the range wraps past midnight (e.g. 11 PM – 1 AM).
   bool get crossesMidnight => isInterval && (toHour! * 60 + toMinute!) < (fromHour! * 60 + fromMinute!);
 

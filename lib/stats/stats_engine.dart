@@ -158,21 +158,58 @@ class Stats {
 
   final Map<DateTime, DayStats> _byDate;
   late final int totalXp, streak, bestStreak;
+
+  /// Streak if today ends clean (cached natively for the "Good morning" screen after OFF).
+  late final int streakIfCleanToday;
+
+  /// Non-clean days forgiven by the grace rule (see [_walk]).
+  late final Set<DateTime> graceDays;
   late final List<Achievement> badges;
 
+  /// One non-clean day per 7 days doesn't break a running streak (it just doesn't add to it).
+  static const graceEvery = 7;
+
+  /// Walks [days] (oldest first) -> (current streak, best streak, grace days).
+  /// A grace day only protects a streak that's running (cur > 0); there's nothing to save otherwise.
+  static (int, int, Set<DateTime>) _walk(Iterable<DayStats> days) {
+    var cur = 0, best = 0;
+    final grace = <DateTime>{};
+    DateTime? lastGrace;
+    for (final d in days) {
+      if (d.clean) {
+        cur++;
+      } else if (cur > 0 && (lastGrace == null || d.date.difference(lastGrace).inDays >= graceEvery)) {
+        grace.add(d.date);
+        lastGrace = d.date;
+      } else {
+        cur = 0;
+      }
+      best = math.max(best, cur);
+    }
+    return (cur, best, grace);
+  }
+
+  /// The newest grace day if it's within the last week (for "1 grace day used this week").
+  DateTime? get recentGrace {
+    if (graceDays.isEmpty) return null;
+    final g = graceDays.reduce((a, b) => a.isAfter(b) ? a : b);
+    return dayOf(now).difference(g).inDays < graceEvery ? g : null;
+  }
+
   Stats._(this.sessions, this.days, this.now) : _byDate = {for (final d in days) d.date: d} {
-    var xp = 0, best = 0, cur = 0;
+    var xp = 0;
     var comeback = false;
     for (var i = 0; i < days.length; i++) {
       final d = days[i];
       xp += d.score;
-      cur = d.clean ? cur + 1 : 0;
-      best = math.max(best, cur);
       if (i > 0 && d.clean && !days[i - 1].clean) comeback = true;
     }
+    final (cur, best, grace) = _walk(days);
     totalXp = xp;
     bestStreak = best;
-    streak = cur; // run of clean days ending at the newest day
+    streak = cur; // run of clean days ending at the newest day (grace days don't break it)
+    graceDays = grace;
+    streakIfCleanToday = streakIfCleanOn(dayOf(now));
     badges = [
       Achievement('first_ring', 'First Ring', 'Wake up on the first ring', sessions.any((s) => s.clean)),
       Achievement('lightning', 'Lightning', 'Turn an alarm off within 10 s',
@@ -207,6 +244,24 @@ class Stats {
   }
 
   static DateTime dayOf(DateTime t) => DateTime(t.year, t.month, t.day);
+
+  /// Streak if [day] ends clean, counting the logged days before it as they are.
+  int streakIfCleanOn(DateTime day) {
+    final d0 = dayOf(day);
+    return _walk([
+      ...days.where((d) => d.date.isBefore(d0)),
+      DayStats(d0, [_cleanPlaceholder(d0)]),
+    ]).$1;
+  }
+
+  /// A made-up clean session on [day] (ring + off), to ask "what if today ends clean?".
+  static Session _cleanPlaceholder(DateTime day) {
+    final t = day.millisecondsSinceEpoch;
+    return Session(-1, day, true, [
+      RingEvent(t: t, type: 'ring', alarmId: -1, groupId: -1, run: t),
+      RingEvent(t: t + 1, type: 'off', alarmId: -1, groupId: -1, run: t),
+    ]);
+  }
 
   bool get isEmpty => sessions.isEmpty;
 

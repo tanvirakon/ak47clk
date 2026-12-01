@@ -1,6 +1,8 @@
 // lib/wheel_time_picker.dart
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'clock_widgets.dart';
+import 'models/alarm_group.dart';
 import 'platform/native_api.dart';
 
 /// Dial "tick": short click sound (native SoundPool, system volume) + light haptic.
@@ -65,23 +67,27 @@ class DialWheel extends StatelessWidget {
 }
 
 /// Bottom-sheet wheel time picker (AM/PM | hour | minute).
+/// With [ringDays] (repeat bitmask, 0 = once) it shows a live "Rings in 4h 57m · today 5:52 PM" line
+/// that updates while the wheels turn.
 Future<TimeOfDay?> showWheelTimePicker(
   BuildContext context, {
   required TimeOfDay initialTime,
   String title = 'Select time',
+  int? ringDays,
 }) {
   return showModalBottomSheet<TimeOfDay>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
-    builder: (_) => _WheelTimePickerSheet(initial: initialTime, title: title),
+    builder: (_) => _WheelTimePickerSheet(initial: initialTime, title: title, ringDays: ringDays),
   );
 }
 
 class _WheelTimePickerSheet extends StatefulWidget {
   final TimeOfDay initial;
   final String title;
-  const _WheelTimePickerSheet({required this.initial, required this.title});
+  final int? ringDays;
+  const _WheelTimePickerSheet({required this.initial, required this.title, this.ringDays});
 
   @override
   State<_WheelTimePickerSheet> createState() => _WheelTimePickerSheetState();
@@ -127,6 +133,13 @@ class _WheelTimePickerSheetState extends State<_WheelTimePickerSheet> {
 
   String _two(int n) => n.toString().padLeft(2, '0');
 
+  /// "Rings in 4h 57m · today 5:52 PM" for the time currently on the wheels.
+  String _ringsInText(int days) {
+    final now = DateTime.now();
+    final at = AlarmGroup.nextRing(_value.hour, _value.minute, days, now);
+    return 'Rings ${AlarmGroup.inText(at.difference(now))} · ${AlarmGroup.dayWord(at)} ${AlarmGroup.fmt(at.hour, at.minute)}';
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -170,6 +183,8 @@ class _WheelTimePickerSheetState extends State<_WheelTimePickerSheet> {
                 ),
               ],
             ),
+            if (widget.ringDays != null)
+              Text(_ringsInText(widget.ringDays!), style: TextStyle(color: accentOf(context), fontSize: 14)),
             const SizedBox(height: 16),
             SizedBox(
               height: _itemExtent * 3,
