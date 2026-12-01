@@ -1,5 +1,6 @@
 // lib/buttons_page.dart
 // Settings > Buttons while ringing: pick what Power / Vol + / Vol - do while an alarm rings.
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'clock_widgets.dart';
@@ -79,10 +80,10 @@ class _ButtonsPageState extends State<ButtonsPage> {
   }
 
   Future<void> _pick(String key) async {
-    HapticFeedback.selectionClick();
+    unawaited(HapticFeedback.selectionClick());
     final theme = Theme.of(context);
     final accent = accentOf(context);
-    final dim = theme.brightness == Brightness.dark ? Colors.white54 : Colors.black54;
+    final dim = dimOf(context);
     final choice = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: Colors.transparent,
@@ -115,13 +116,13 @@ class _ButtonsPageState extends State<ButtonsPage> {
         ),
       ),
     );
-    if (choice != null && choice != _b[key]) _set(key, choice);
+    if (choice != null && choice != _b[key]) unawaited(_set(key, choice));
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final dim = theme.brightness == Brightness.dark ? Colors.white54 : Colors.black54;
+    final dim = dimOf(context);
     return Scaffold(
       appBar: AppBar(
         elevation: 0,
@@ -168,7 +169,7 @@ class _ButtonsPageState extends State<ButtonsPage> {
   Widget _phone() {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final accent = accentOf(context);
-    final body = isDark ? const Color(0xFF1E1F23) : const Color(0xFFF3F4F7);
+    final body = softSurfaceOf(context);
     final rim = isDark ? Colors.white24 : Colors.black26;
     final fg = Theme.of(context).colorScheme.onSurface;
     final dim = isDark ? Colors.white38 : Colors.black38;

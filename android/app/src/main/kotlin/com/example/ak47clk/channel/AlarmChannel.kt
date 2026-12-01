@@ -1,10 +1,9 @@
 package com.example.ak47clk.channel
 
 import android.content.Context
-import android.os.Handler
-import android.os.Looper
 import com.example.ak47clk.AlarmScheduler
 import com.example.ak47clk.AlarmStore
+import com.example.ak47clk.Io
 import com.example.ak47clk.RingLog
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -76,10 +75,7 @@ class AlarmChannel(private val c: Context) : ChannelHandler {
             "getRingLog" -> {
                 // File read + JSON off the main thread; reply on it.
                 val since = (call.argument<Number>("since") ?: 0).toLong()
-                Thread {
-                    val json = RingLog.readJson(c, since)
-                    Handler(Looper.getMainLooper()).post { result.success(json) }
-                }.start()
+                Io.run({ RingLog.readJson(c, since) }) { r -> result.success(r.getOrDefault("[]")) }
             }
 
             else -> return false

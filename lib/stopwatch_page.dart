@@ -1,4 +1,5 @@
 // lib/stopwatch_page.dart
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -64,7 +65,7 @@ class _StopwatchPageState extends State<StopwatchPage>
         _laps = [...s.laps];
       });
       _elapsed.value = _now();
-      if (_running && !_ticker.isActive) _ticker.start();
+      if (_running && !_ticker.isActive) unawaited(_ticker.start());
       if (!_running && _ticker.isActive) _ticker.stop();
     } catch (e) {
       debugPrint('getStopwatch failed: $e');
@@ -85,7 +86,7 @@ class _StopwatchPageState extends State<StopwatchPage>
       await p.remove(k);
     }
     _elapsed.value = _now();
-    if (_running && !_ticker.isActive) _ticker.start();
+    if (_running && !_ticker.isActive) unawaited(_ticker.start());
   }
 
   /// Push state to native (also updates the notification).
@@ -138,8 +139,8 @@ class _StopwatchPageState extends State<StopwatchPage>
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final accent = accentOf(context);
-    final dim = isDark ? Colors.white54 : Colors.black54;
-    final softBg = isDark ? const Color(0xFF1E1F23) : const Color(0xFFF3F4F7);
+    final dim = dimOf(context);
+    final softBg = softSurfaceOf(context);
     final idle = !_running && _acc == 0;
 
     return SafeArea(

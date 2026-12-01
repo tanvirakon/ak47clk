@@ -12,15 +12,13 @@ import android.util.Log
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         Log.d("BootReceiver", "Rescheduling alarms after ${intent.action}")
-        val pending = goAsync()
-        Thread {
+        val app = context.applicationContext
+        Io.async(this) {
             try {
-                AlarmScheduler.rescheduleAll(context.applicationContext)
+                AlarmScheduler.rescheduleAll(app)
             } catch (e: Exception) {
                 Log.e("BootReceiver", "Reschedule failed", e)
-            } finally {
-                pending.finish()
             }
-        }.start()
+        }
     }
 }

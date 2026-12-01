@@ -23,8 +23,7 @@ object RingLog {
 
     private fun file(c: Context) = File(c.filesDir, FILE)
 
-    private fun loggable(alarmId: Int) =
-        alarmId != -1 && alarmId != AlarmScheduler.TIMER_ID && alarmId != AlarmScheduler.TEST_ID
+    private fun loggable(alarmId: Int) = AlarmScheduler.isUserAlarm(alarmId)
 
     /**
      * Start of the run this alarm belongs to: the latest occurrence of its h:m (at or before now + 1 min),

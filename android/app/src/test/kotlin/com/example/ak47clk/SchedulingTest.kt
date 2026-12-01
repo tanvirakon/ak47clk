@@ -91,4 +91,11 @@ class SchedulingTest {
         assertEquals(at(2026, 3, 4, 23, 0), RingLog.runStart(g, g.alarms.last(), at(2026, 3, 5, 1, 0)))
         assertEquals(at(2026, 3, 4, 23, 0), RingLog.runStart(g, g.alarms.first(), at(2026, 3, 4, 23, 0)))
     }
+
+    @Test fun isUserAlarm_excludesReservedIds() {
+        assertTrue(AlarmScheduler.isUserAlarm(100_000))
+        assertTrue(!AlarmScheduler.isUserAlarm(-1))
+        assertTrue(!AlarmScheduler.isUserAlarm(AlarmScheduler.TIMER_ID))
+        assertTrue(!AlarmScheduler.isUserAlarm(AlarmScheduler.TEST_ID))
+    }
 }

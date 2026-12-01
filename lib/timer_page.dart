@@ -1,4 +1,5 @@
 // lib/timer_page.dart
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -147,8 +148,8 @@ class _TimerPageState extends State<TimerPage>
       _end = DateTime.now().millisecondsSinceEpoch + ms;
     });
     _sync();
-    _push();
-    if (mounted) nudgeNotifications(context);
+    unawaited(_push());
+    if (mounted) unawaited(nudgeNotifications(context));
   }
 
   void _pauseResume() {
@@ -279,7 +280,7 @@ class _TimerPageState extends State<TimerPage>
   Widget _runningView() {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final accent = accentOf(context);
-    final dim = isDark ? Colors.white54 : Colors.black54;
+    final dim = dimOf(context);
 
     return Center(
       child: AspectRatio(
@@ -342,7 +343,7 @@ class _TimerPageState extends State<TimerPage>
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final accent = accentOf(context);
     final fg = Theme.of(context).colorScheme.onSurface;
-    final softBg = isDark ? const Color(0xFF1E1F23) : const Color(0xFFF3F4F7);
+    final softBg = softSurfaceOf(context);
     final onAccent = isDark ? Colors.black : Colors.white;
 
     if (_isIdle) {

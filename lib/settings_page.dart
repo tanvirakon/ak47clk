@@ -161,8 +161,7 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Widget _optionsSheet(BuildContext ctx, String title, List<(IconData, String, String, String)> options) {
-    final isDark = Theme.of(ctx).brightness == Brightness.dark;
-    final dim = isDark ? Colors.white54 : Colors.black54;
+    final dim = dimOf(ctx);
     Widget option(IconData icon, String title, String sub, String value) => ListTile(
           contentPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
           leading: Icon(icon),
@@ -255,7 +254,7 @@ class _SettingsPageState extends State<SettingsPage> {
             trailing: Icon(Icons.chevron_right, color: dim),
             onTap: () async {
               await Navigator.push(context, MaterialPageRoute(builder: (_) => const ButtonsPage()));
-              _loadButtons();
+              unawaited(_loadButtons());
             },
           ),
           const SizedBox(height: 16),
@@ -325,7 +324,7 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _testAlarm() async {
-    HapticFeedback.lightImpact();
+    unawaited(HapticFeedback.lightImpact());
     try {
       await NativeApi.testAlarm(seconds: 10);
       if (!mounted) return;
@@ -423,7 +422,7 @@ class _SettingsPageState extends State<SettingsPage> {
     required Widget trailing,
     required VoidCallback onTap,
   }) {
-    final dim = Theme.of(context).brightness == Brightness.dark ? Colors.white54 : Colors.black54;
+    final dim = dimOf(context);
     return InkWell(
       onTap: onTap,
       child: Padding(

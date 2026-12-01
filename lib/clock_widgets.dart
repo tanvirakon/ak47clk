@@ -31,6 +31,15 @@ Future<void> nudgeNotifications(BuildContext context) async {
 /// App accent (chosen in Settings).
 Color accentOf(BuildContext context) => Theme.of(context).colorScheme.primary;
 
+bool _isDark(BuildContext context) => Theme.of(context).brightness == Brightness.dark;
+
+/// Secondary text / icon color.
+Color dimOf(BuildContext context) => _isDark(context) ? Colors.white54 : Colors.black54;
+
+/// Soft card / panel background.
+Color softSurfaceOf(BuildContext context) =>
+    _isDark(context) ? const Color(0xFF1E1F23) : const Color(0xFFF3F4F7);
+
 /// Switch with a little bounce + haptic when flipped.
 class BouncySwitch extends StatefulWidget {
   final bool value;
@@ -165,7 +174,7 @@ class _SleepyClockState extends State<SleepyClock> with SingleTickerProviderStat
             painter: _SleepyClockPainter(
               t: _c.value,
               accent: accentOf(context),
-              face: isDark ? const Color(0xFF1E1F23) : const Color(0xFFF3F4F7),
+              face: softSurfaceOf(context),
               ink: isDark ? Colors.white60 : Colors.black45,
             ),
           ),

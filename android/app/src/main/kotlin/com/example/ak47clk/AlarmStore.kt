@@ -74,13 +74,16 @@ object AlarmStore {
         prefs(c).edit().putString(KEY_GROUPS, arr.toString()).commit()
     }
 
+    /** Reserve [n] consecutive new ids with a single disk write. */
     @Synchronized
-    private fun newId(c: Context): Int {
+    private fun newIds(c: Context, n: Int): Iterator<Int> {
         val p = prefs(c)
-        val id = p.getInt(KEY_NEXT_ID, FIRST_ID)
-        p.edit().putInt(KEY_NEXT_ID, id + 1).commit()
-        return id
+        val first = p.getInt(KEY_NEXT_ID, FIRST_ID)
+        p.edit().putInt(KEY_NEXT_ID, first + n).commit()
+        return (first until first + n).iterator()
     }
+
+    private fun newId(c: Context): Int = newIds(c, 1).next()
 
     /**
      * JSON handed to Flutter, plus "nextAt" (next ring of enabled groups, after skips)
@@ -152,10 +155,10 @@ object AlarmStore {
     @Synchronized
     fun createGroup(c: Context, fromH: Int, fromM: Int, toH: Int, toM: Int, interval: Int, days: Int): Group {
         val groups = load(c)
-        val alarms = intervalTimes(fromH, fromM, toH, toM, interval)
-            .map { (h, m) -> Alarm(newId(c), h, m) }
-            .toMutableList()
-        val g = Group(newId(c), fromH, fromM, toH, toM, interval, true, alarms, days = days and DAILY)
+        val times = intervalTimes(fromH, fromM, toH, toM, interval)
+        val ids = newIds(c, times.size + 1)
+        val alarms = times.map { (h, m) -> Alarm(ids.next(), h, m) }.toMutableList()
+        val g = Group(ids.next(), fromH, fromM, toH, toM, interval, true, alarms, days = days and DAILY)
         groups.add(g)
         save(c, groups)
         return g
@@ -167,9 +170,10 @@ object AlarmStore {
     @Synchronized
     fun createSingle(c: Context, h: Int, m: Int, label: String?, days: Int): Group {
         val groups = load(c)
+        val ids = newIds(c, 2)
         val g = Group(
-            id = newId(c), fromHour = null, fromMinute = null, toHour = null, toMinute = null,
-            interval = null, enabled = true, alarms = mutableListOf(Alarm(newId(c), h, m)),
+            id = ids.next(), fromHour = null, fromMinute = null, toHour = null, toMinute = null,
+            interval = null, enabled = true, alarms = mutableListOf(Alarm(ids.next(), h, m)),
             single = true, label = cleanLabel(label), days = days and DAILY,
         )
         groups.add(g)
@@ -221,7 +225,7 @@ object AlarmStore {
         val g = groups.find { it.id == groupId } ?: return false
         if (!g.repeats || g.alarms.isEmpty()) return false
         val now = System.currentTimeMillis()
-        val first = g.alarms.minByOrNull { AlarmScheduler.nextTrigger(g, it, now) }!!
+        val first = g.alarms.minBy { AlarmScheduler.nextTrigger(g, it, now) }
         val t0 = AlarmScheduler.nextTrigger(g, first, now)
         val runStart = t0 - g.offsetOf(first) * 60_000L
         val runEnd = runStart + g.alarms.maxOf { g.offsetOf(it) } * 60_000L

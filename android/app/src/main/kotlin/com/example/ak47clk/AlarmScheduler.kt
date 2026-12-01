@@ -12,7 +12,20 @@ import java.util.Calendar
 object AlarmScheduler {
     const val ACTION_ALARM = "com.example.ak47clk.ALARM"
     const val EXTRA_ID = "ALARM_ID"
+    const val EXTRA_HOUR = "HOUR"
+    const val EXTRA_MINUTE = "MINUTE"
     private const val TAG = "AlarmScheduler"
+
+    /** A user alarm (not the timer, the test alarm, or unknown): can snooze, is logged for stats. */
+    fun isUserAlarm(id: Int) = id != -1 && id != TIMER_ID && id != TEST_ID
+
+    /** Text for a ring: fixed for timer / test, else the alarm's label (null if none). */
+    fun ringLabel(c: Context, id: Int): String? = when (id) {
+        TIMER_ID -> "Time's up"
+        TEST_ID -> "Test alarm"
+        -1 -> null
+        else -> try { AlarmStore.findByAlarmId(c, id)?.label } catch (e: Exception) { null }
+    }
 
     private fun flags() =
         PendingIntent.FLAG_UPDATE_CURRENT or
@@ -22,8 +35,8 @@ object AlarmScheduler {
         val i = Intent(c, AlarmReceiver::class.java).apply {
             action = ACTION_ALARM
             putExtra(EXTRA_ID, a.id)
-            putExtra("HOUR", a.hour)
-            putExtra("MINUTE", a.minute)
+            putExtra(EXTRA_HOUR, a.hour)
+            putExtra(EXTRA_MINUTE, a.minute)
         }
         return PendingIntent.getBroadcast(c, a.id, i, flags())
     }
@@ -94,31 +107,33 @@ object AlarmScheduler {
     private const val SNOOZE_PREFS = "snooze_store"
     const val EXTRA_SNOOZE = "SNOOZE"
 
+    private fun snoozePrefs(c: Context) = c.getSharedPreferences(SNOOZE_PREFS, Context.MODE_PRIVATE)
+
     private fun snoozePending(c: Context, alarmId: Int, at: Long): PendingIntent {
         val cal = Calendar.getInstance().apply { timeInMillis = at }
         val i = Intent(c, AlarmReceiver::class.java).apply {
             action = ACTION_ALARM
             putExtra(EXTRA_ID, alarmId)
             putExtra(EXTRA_SNOOZE, true)
-            putExtra("HOUR", cal.get(Calendar.HOUR_OF_DAY))
-            putExtra("MINUTE", cal.get(Calendar.MINUTE))
+            putExtra(EXTRA_HOUR, cal.get(Calendar.HOUR_OF_DAY))
+            putExtra(EXTRA_MINUTE, cal.get(Calendar.MINUTE))
         }
         return PendingIntent.getBroadcast(c, -alarmId, i, flags())
     }
 
     fun snooze(c: Context, alarmId: Int, minutes: Int) {
         val at = System.currentTimeMillis() + minutes * 60_000L
-        c.getSharedPreferences(SNOOZE_PREFS, Context.MODE_PRIVATE).edit().putLong(alarmId.toString(), at).commit()
+        snoozePrefs(c).edit().putLong(alarmId.toString(), at).commit()
         scheduleAt(c, snoozePending(c, alarmId, at), at)
     }
 
     /** Snoozed alarm rang: forget it. */
     fun snoozeRang(c: Context, alarmId: Int) {
-        c.getSharedPreferences(SNOOZE_PREFS, Context.MODE_PRIVATE).edit().remove(alarmId.toString()).commit()
+        snoozePrefs(c).edit().remove(alarmId.toString()).commit()
     }
 
     fun cancelSnooze(c: Context, alarmId: Int) {
-        val p = c.getSharedPreferences(SNOOZE_PREFS, Context.MODE_PRIVATE)
+        val p = snoozePrefs(c)
         if (!p.contains(alarmId.toString())) return
         val am = c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val op = snoozePending(c, alarmId, 0)
@@ -130,7 +145,7 @@ object AlarmScheduler {
     /** alarmId -> snooze time, future ones only. */
     fun pendingSnoozes(c: Context): Map<Int, Long> {
         val now = System.currentTimeMillis()
-        return c.getSharedPreferences(SNOOZE_PREFS, Context.MODE_PRIVATE).all.mapNotNull { (k, v) ->
+        return snoozePrefs(c).all.mapNotNull { (k, v) ->
             val id = k.toIntOrNull()
             val at = v as? Long
             if (id != null && at != null && at > now) id to at else null
@@ -138,7 +153,7 @@ object AlarmScheduler {
     }
 
     private fun restoreSnoozes(c: Context) {
-        val p = c.getSharedPreferences(SNOOZE_PREFS, Context.MODE_PRIVATE)
+        val p = snoozePrefs(c)
         val now = System.currentTimeMillis()
         p.all.forEach { (k, v) ->
             val id = k.toIntOrNull()
@@ -179,8 +194,8 @@ object AlarmScheduler {
         val am = c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val i = Intent(c, AlarmReceiver::class.java).apply {
             action = ACTION_ALARM
-            putExtra("HOUR", h)
-            putExtra("MINUTE", m)
+            putExtra(EXTRA_HOUR, h)
+            putExtra(EXTRA_MINUTE, m)
         }
         val op = PendingIntent.getBroadcast(c, h * 100 + m, i, flags())
         am.cancel(op)

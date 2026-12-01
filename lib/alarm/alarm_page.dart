@@ -297,7 +297,7 @@ class _AlarmPageState extends State<AlarmPage> with WidgetsBindingObserver {
 
   Future<String?> _offSheet(AlarmGroup group, DateTime? next, bool skipping) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final dim = isDark ? Colors.white54 : Colors.black54;
+    final dim = dimOf(context);
     final accent = accentOf(context);
     Widget option(BuildContext c, IconData icon, String title, String sub, String value) => ListTile(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
@@ -416,7 +416,7 @@ class _AlarmPageState extends State<AlarmPage> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final dim = theme.brightness == Brightness.dark ? Colors.white54 : Colors.black54;
+    final dim = dimOf(context);
 
     return PopScope(
       canPop: !_selecting, // back button leaves selection first

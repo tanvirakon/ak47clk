@@ -53,8 +53,8 @@ class AlarmActivity : AppCompatActivity() {
         volumeControlStream = android.media.AudioManager.STREAM_ALARM // volume keys adjust alarm volume
         
         // Get alarm time
-        val hour = intent.getIntExtra("HOUR", 0)
-        val minute = intent.getIntExtra("MINUTE", 0)
+        val hour = intent.getIntExtra(AlarmScheduler.EXTRA_HOUR, 0)
+        val minute = intent.getIntExtra(AlarmScheduler.EXTRA_MINUTE, 0)
         
         // Format the time
         val calendar = Calendar.getInstance().apply {
@@ -70,25 +70,18 @@ class AlarmActivity : AppCompatActivity() {
 
         // Show the alarm's label (if any) under the date.
         val alarmId = intent.getIntExtra(AlarmScheduler.EXTRA_ID, -1)
-        val label = try {
-            when (alarmId) {
-                AlarmScheduler.TIMER_ID -> "Time's up"
-                AlarmScheduler.TEST_ID -> "Test alarm"
-                -1 -> null
-                else -> AlarmStore.findByAlarmId(this, alarmId)?.label
-            }
-        } catch (e: Exception) { null }
+        val label = AlarmScheduler.ringLabel(this, alarmId)
         if (!label.isNullOrBlank()) {
             findViewById<TextView>(R.id.labelTextView).apply {
                 text = label
-                visibility = android.view.View.VISIBLE
+                visibility = View.VISIBLE
             }
         }
 
         ringHour = hour
         ringMinute = minute
         ringAlarmId = alarmId
-        setupSwipeToDismiss(hour, minute, alarmId)
+        setupSwipeToDismiss()
         registerPowerButton()
         quietServiceNotification()
 
@@ -132,8 +125,7 @@ class AlarmActivity : AppCompatActivity() {
     private var silenced = false
     private var screenOffReceiver: android.content.BroadcastReceiver? = null
 
-    private val canSnooze get() =
-        ringAlarmId != -1 && ringAlarmId != AlarmScheduler.TIMER_ID && ringAlarmId != AlarmScheduler.TEST_ID
+    private val canSnooze get() = AlarmScheduler.isUserAlarm(ringAlarmId)
 
     /** Run the action chosen for a button. Returns false for "nothing" (normal behaviour). */
     private fun runButtonAction(key: String): Boolean {
@@ -143,8 +135,8 @@ class AlarmActivity : AppCompatActivity() {
         val snooze = ButtonPrefs.snoozeMinutes(action)
         when {
             action == "silence" -> silenceAlarm()
-            snooze != null && canSnooze -> { buttonDone = true; snoozeAlarm(ringAlarmId, snooze, ringHour, ringMinute) }
-            else -> { buttonDone = true; dismissAlarm(ringHour, ringMinute) } // "off", or snooze on timer/test
+            snooze != null && canSnooze -> { buttonDone = true; snoozeAlarm(snooze) }
+            else -> { buttonDone = true; dismissAlarm() } // "off", or snooze on timer/test
         }
         return true
     }
@@ -346,13 +338,12 @@ class AlarmActivity : AppCompatActivity() {
      * (target nearest the finger). Otherwise spring back. Timer has no snooze.
      */
     @android.annotation.SuppressLint("ClickableViewAccessibility")
-    private fun setupSwipeToDismiss(hour: Int, minute: Int, alarmId: Int) {
+    private fun setupSwipeToDismiss() {
         val pill = findViewById<View>(R.id.dismissPill)
         val hint = findViewById<TextView>(R.id.swipeHint)
         val row = findViewById<View>(R.id.snoozeRow)
         val targets = listOf(R.id.snooze5 to 5, R.id.snooze10 to 10, R.id.snooze15 to 15)
             .map { (id, min) -> findViewById<View>(id) to min }
-        val canSnooze = alarmId != -1 && alarmId != AlarmScheduler.TIMER_ID && alarmId != AlarmScheduler.TEST_ID
         if (!canSnooze) {
             row.visibility = View.GONE
             hint.text = "Swipe up to turn off"
@@ -418,11 +409,11 @@ class AlarmActivity : AppCompatActivity() {
                     if (!done && -v.translationY >= threshold) {
                         done = true
                         v.animate().translationY(-threshold * 2).alpha(0f).setDuration(150)
-                            .withEndAction { dismissAlarm(hour, minute) }.start()
+                            .withEndAction { dismissAlarm() }.start()
                     } else if (!done && canSnooze && target != null && v.translationY >= snoozeThreshold) {
                         done = true
                         v.animate().alpha(0f).setDuration(150)
-                            .withEndAction { snoozeAlarm(alarmId, target.second, hour, minute) }.start()
+                            .withEndAction { snoozeAlarm(target.second) }.start()
                     } else {
                         springBack()
                     }
@@ -433,15 +424,15 @@ class AlarmActivity : AppCompatActivity() {
         }
     }
 
-    private fun snoozeAlarm(alarmId: Int, minutes: Int, hour: Int, minute: Int) {
+    private fun snoozeAlarm(minutes: Int) {
         try {
-            AlarmScheduler.snooze(this, alarmId, minutes)
+            AlarmScheduler.snooze(this, ringAlarmId, minutes)
             android.widget.Toast.makeText(this, "Snoozed for $minutes min", android.widget.Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
             Log.e("AlarmActivity", "Snooze failed", e)
         }
-        RingLog.log(this, "snooze", alarmId) { it.put("min", minutes) }
-        dismissAlarm(hour, minute, log = false)
+        RingLog.log(this, "snooze", ringAlarmId) { it.put("min", minutes) }
+        dismissAlarm(log = false)
     }
 
     /** Replace the heads-up notification with a silent one so it doesn't cover the screen. */
@@ -459,7 +450,7 @@ class AlarmActivity : AppCompatActivity() {
                 .setOngoing(true)
                 .setSilent(true)
                 .build()
-            if (AlarmService.getInstance() != null) nm.notify(1, n)
+            if (AlarmService.getInstance() != null) nm.notify(AlarmService.NOTIF_ID, n)
         } catch (e: Exception) {
             Log.e("AlarmActivity", "quietServiceNotification failed", e)
         }
@@ -477,28 +468,14 @@ class AlarmActivity : AppCompatActivity() {
      * Off (or the end of a snooze). Repeating / later alarms are already scheduled by AlarmStore.onFired,
      * so nothing is cancelled in AlarmManager here: just stop the ringing and close.
      */
-    private fun dismissAlarm(hour: Int, minute: Int, log: Boolean = true) {
-        Log.d("AlarmActivity", "Dismissing alarm for $hour:$minute")
+    private fun dismissAlarm(log: Boolean = true) {
+        Log.d("AlarmActivity", "Dismissing alarm $ringAlarmId ($ringHour:$ringMinute)")
         buttonDone = true // the greeting may stay a moment: hardware buttons must not turn it off twice
         if (log) RingLog.log(this, "off", ringAlarmId)
 
-        // Stop the service's tone/vibration right now, then local sound/video.
-        AlarmService.requestStop()
+        // Stop the service's tone/vibration right now (only if it's still ringing THIS alarm), then local sound/video.
+        AlarmService.requestStop(ringAlarmId)
         stopAlarm()
-
-        val serviceIntent = Intent(this, AlarmService::class.java)
-        try { stopService(serviceIntent) } catch (e: Exception) {
-            Log.e("AlarmActivity", "stopService failed", e)
-        }
-        // Retry once shortly after, in case the service was still starting.
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            try {
-                AlarmService.requestStop()
-                stopService(serviceIntent)
-            } catch (e: Exception) {
-                Log.e("AlarmActivity", "Delayed stop failed", e)
-            }
-        }, 100)
 
         if (log) showGreetingThenFinish() else finish()
     }

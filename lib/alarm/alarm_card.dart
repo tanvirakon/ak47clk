@@ -37,9 +37,9 @@ class AlarmCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cardColor = isDark ? const Color(0xFF1E1F23) : const Color(0xFFF3F4F7);
+    final cardColor = softSurfaceOf(context);
     final fg = isDark ? Colors.white : Colors.black87;
-    final dim = isDark ? Colors.white54 : Colors.black54;
+    final dim = dimOf(context);
 
     // Long-press = select mode (delete); swiping left/right always changes tabs.
     return Container(

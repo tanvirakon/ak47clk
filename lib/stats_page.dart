@@ -1,5 +1,6 @@
 // lib/stats_page.dart
 // Stats tab: today's score, level, streak, charts and badges, built from the native ring log.
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
@@ -20,8 +21,8 @@ Future<Stats> loadStats() async {
   final s = await compute(_crunch, await NativeApi.getRingLog(since));
   final today = Stats.dayOf(s.now);
   final tomorrow = DateTime(today.year, today.month, today.day + 1);
-  NativeApi.setStreakCache({today: s.streakIfCleanToday, tomorrow: s.streakIfCleanOn(tomorrow)})
-      .catchError((_) {});
+  unawaited(NativeApi.setStreakCache({today: s.streakIfCleanToday, tomorrow: s.streakIfCleanOn(tomorrow)})
+      .catchError((_) {}));
   return s;
 }
 
@@ -74,7 +75,7 @@ class _StatsPageState extends State<StatsPage> with WidgetsBindingObserver {
       _loading = false;
       if (_again) {
         _again = false;
-        _load();
+        unawaited(_load());
       }
     }
   }
@@ -111,10 +112,8 @@ class _StatsPageState extends State<StatsPage> with WidgetsBindingObserver {
 
   // ---------------- pieces ----------------
 
-  Color get _soft => Theme.of(context).brightness == Brightness.dark
-      ? const Color(0xFF1E1F23)
-      : const Color(0xFFF3F4F7);
-  Color get _dim => Theme.of(context).brightness == Brightness.dark ? Colors.white54 : Colors.black54;
+  Color get _soft => softSurfaceOf(context);
+  Color get _dim => dimOf(context);
   Color get _snoozeColor => hueShift(accentOf(context), 150);
   Color get _extraColor => hueShift(accentOf(context), 210);
 

@@ -4,11 +4,10 @@ import android.app.Activity
 import android.content.Intent
 import android.media.RingtoneManager
 import android.net.Uri
-import android.os.Handler
-import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import com.example.ak47clk.ButtonPrefs
+import com.example.ak47clk.Io
 import com.example.ak47clk.RingLog
 import com.example.ak47clk.RingtoneStore
 import io.flutter.plugin.common.MethodCall
@@ -101,21 +100,18 @@ class SettingsChannel(private val activity: Activity) : ChannelHandler {
             if (resultCode != Activity.RESULT_OK || src == null) { res.success(null); return true }
             val video = requestCode == VIDEO_REQUEST
             // Copy off the main thread (files can be large), reply on main thread.
+            // runCatching also catches OutOfMemoryError on a huge image.
             val app = activity.applicationContext
-            val main = Handler(Looper.getMainLooper())
-            Thread {
-                try {
-                    if (video) RingtoneStore.saveVideo(app, src) else RingtoneStore.saveImage(app, src)
-                    val name = if (video) RingtoneStore.name(app) else RingtoneStore.imageName(app)
-                    main.post { res.success(name) }
-                } catch (e: Throwable) { // OutOfMemoryError on a huge image too
+            Io.run({
+                if (video) RingtoneStore.saveVideo(app, src) else RingtoneStore.saveImage(app, src)
+                if (video) RingtoneStore.name(app) else RingtoneStore.imageName(app)
+            }) { r ->
+                r.onSuccess { res.success(it) }.onFailure { e ->
                     Log.e(TAG, "Saving ${if (video) "video" else "image"} failed", e)
-                    main.post {
-                        if (video) res.error("VIDEO_ERROR", "Could not save video", e.message)
-                        else res.error("IMAGE_ERROR", "Could not use that image", e.message)
-                    }
+                    if (video) res.error("VIDEO_ERROR", "Could not save video", e.message)
+                    else res.error("IMAGE_ERROR", "Could not use that image", e.message)
                 }
-            }.start()
+            }
             return true
         }
 
