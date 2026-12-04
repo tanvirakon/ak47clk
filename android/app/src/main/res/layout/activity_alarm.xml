@@ -259,5 +259,32 @@
                 android:textColor="#B3FFFFFF"
                 android:textSize="16sp" />
         </LinearLayout>
+
+        <!-- Stats row: small caps label above each value. Streak column hidden when unknown. -->
+        <LinearLayout
+            android:id="@+id/greetingStats"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:layout_marginBottom="56dp"
+            android:baselineAligned="false"
+            android:orientation="horizontal"
+            android:paddingHorizontal="24dp">
+
+            <LinearLayout style="@style/GreetStatCol">
+                <TextView style="@style/GreetStatLabel" android:text="ALARM" />
+                <TextView android:id="@+id/greetAlarm" style="@style/GreetStatValue" />
+            </LinearLayout>
+
+            <LinearLayout style="@style/GreetStatCol">
+                <TextView style="@style/GreetStatLabel" android:text="UP AT" />
+                <TextView android:id="@+id/greetUp" style="@style/GreetStatValue" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/greetStreakCol" style="@style/GreetStatCol">
+                <TextView style="@style/GreetStatLabel" android:text="STREAK" />
+                <TextView android:id="@+id/greetStreak" style="@style/GreetStatValue" />
+            </LinearLayout>
+        </LinearLayout>
     </FrameLayout>
 </FrameLayout>

@@ -12,10 +12,10 @@ class TimerState {
   const TimerState({this.end = 0, this.left = 0, this.total = 0});
 
   factory TimerState.fromJson(Map<String, dynamic> j) => TimerState(
-        end: (j['end'] as num?)?.toInt() ?? 0,
-        left: (j['left'] as num?)?.toInt() ?? 0,
-        total: (j['total'] as num?)?.toInt() ?? 0,
-      );
+    end: (j['end'] as num?)?.toInt() ?? 0,
+    left: (j['left'] as num?)?.toInt() ?? 0,
+    total: (j['total'] as num?)?.toInt() ?? 0,
+  );
 }
 
 /// Stopwatch as stored natively. [init] is false until native has ever saved one.
@@ -23,21 +23,29 @@ class StopwatchState {
   final bool init, running;
   final int start, acc;
   final List<int> laps;
-  const StopwatchState({
-    this.init = false,
-    this.running = false,
-    this.start = 0,
-    this.acc = 0,
-    this.laps = const [],
-  });
+  const StopwatchState({this.init = false, this.running = false, this.start = 0, this.acc = 0, this.laps = const []});
 
   factory StopwatchState.fromJson(Map<String, dynamic> j) => StopwatchState(
-        init: j['init'] == true,
-        running: j['running'] == true,
-        start: (j['start'] as num?)?.toInt() ?? 0,
-        acc: (j['acc'] as num?)?.toInt() ?? 0,
-        laps: [for (final e in (j['laps'] as List? ?? [])) (e as num).toInt()],
-      );
+    init: j['init'] == true,
+    running: j['running'] == true,
+    start: (j['start'] as num?)?.toInt() ?? 0,
+    acc: (j['acc'] as num?)?.toInt() ?? 0,
+    laps: [for (final e in (j['laps'] as List? ?? [])) (e as num).toInt()],
+  );
+}
+
+/// An alarm that is ringing right now (native AlarmService / ring screen).
+class RingingInfo {
+  final int id, hour, minute;
+  final String title;
+  const RingingInfo({required this.id, required this.title, required this.hour, required this.minute});
+
+  factory RingingInfo.fromJson(Map<String, dynamic> j) => RingingInfo(
+    id: (j['id'] as num).toInt(),
+    title: j['title'] as String? ?? 'Alarm',
+    hour: (j['hour'] as num?)?.toInt() ?? 0,
+    minute: (j['minute'] as num?)?.toInt() ?? 0,
+  );
 }
 
 abstract final class NativeApi {
@@ -55,6 +63,12 @@ abstract final class NativeApi {
   /// Tab to show (notification tapped while the app runs). -1 = none.
   static final openTab = ValueNotifier<int>(-1);
 
+  /// Bumps when an alarm starts or stops ringing (Alarm tab shows / hides its "ringing" banner).
+  static final ringChanged = ValueNotifier<int>(0);
+
+  /// Picked video being converted to a format the phone can show: 0–100, -1 = not converting.
+  static final videoProgress = ValueNotifier<int>(-1);
+
   /// Call once from main().
   static void listen() {
     channel.setMethodCallHandler((call) async {
@@ -63,6 +77,10 @@ abstract final class NativeApi {
           clockChanged.value++;
         case 'statsChanged':
           statsChanged.value++;
+        case 'ringChanged':
+          ringChanged.value++;
+        case 'videoProgress':
+          videoProgress.value = (call.arguments as num).toInt();
         case 'openTab':
           openTab.value = -1; // re-fire even if it's the same tab
           openTab.value = (call.arguments as num).toInt();
@@ -71,8 +89,7 @@ abstract final class NativeApi {
     });
   }
 
-  static Map<String, dynamic> _obj(String? raw) =>
-      Map<String, dynamic>.from(jsonDecode(raw ?? '{}') as Map);
+  static Map<String, dynamic> _obj(String? raw) => Map<String, dynamic>.from(jsonDecode(raw ?? '{}') as Map);
 
   // ---------------- alarms ----------------
 
@@ -89,24 +106,32 @@ abstract final class NativeApi {
     required int toMinute,
     required int interval,
     required int days,
-  }) =>
-      channel.invokeMethod<int>('createGroup', {
-        'fromHour': fromHour,
-        'fromMinute': fromMinute,
-        'toHour': toHour,
-        'toMinute': toMinute,
-        'interval': interval,
-        'days': days,
-      });
+  }) => channel.invokeMethod<int>('createGroup', {
+    'fromHour': fromHour,
+    'fromMinute': fromMinute,
+    'toHour': toHour,
+    'toMinute': toMinute,
+    'interval': interval,
+    'days': days,
+  });
 
   /// Returns the new group id.
   static Future<int?> createSingle({required int hour, required int minute, String? label, required int days}) =>
       channel.invokeMethod<int>('createSingle', {'hour': hour, 'minute': minute, 'label': label, 'days': days});
 
-  static Future<bool?> updateSingle(int groupId,
-          {required int hour, required int minute, String? label, required int days}) =>
-      channel.invokeMethod<bool>('updateSingle',
-          {'groupId': groupId, 'hour': hour, 'minute': minute, 'label': label, 'days': days});
+  static Future<bool?> updateSingle(
+    int groupId, {
+    required int hour,
+    required int minute,
+    String? label,
+    required int days,
+  }) => channel.invokeMethod<bool>('updateSingle', {
+    'groupId': groupId,
+    'hour': hour,
+    'minute': minute,
+    'label': label,
+    'days': days,
+  });
 
   static Future<void> setGroupEnabled(int groupId, bool enabled) =>
       channel.invokeMethod('setGroupEnabled', {'groupId': groupId, 'enabled': enabled});
@@ -120,6 +145,15 @@ abstract final class NativeApi {
   static Future<void> deleteAlarm(int alarmId) => channel.invokeMethod('deleteAlarm', {'alarmId': alarmId});
 
   static Future<void> testAlarm({int seconds = 10}) => channel.invokeMethod('testAlarm', {'seconds': seconds});
+
+  /// The alarm ringing right now, or null.
+  static Future<RingingInfo?> getRinging() async {
+    final raw = await channel.invokeMethod<String>('getRinging');
+    return raw == null ? null : RingingInfo.fromJson(_obj(raw));
+  }
+
+  /// Turns off the ringing alarm (this ring only, like OFF on the ring screen).
+  static Future<void> stopRinging() => channel.invokeMethod('stopRinging');
 
   // ---------------- stats ----------------
 
@@ -138,8 +172,8 @@ abstract final class NativeApi {
   static Future<StopwatchState> getStopwatch() async =>
       StopwatchState.fromJson(_obj(await channel.invokeMethod<String>('getStopwatch')));
 
-  static Future<void> setStopwatch(StopwatchState s) => channel.invokeMethod(
-      'setStopwatch', {'running': s.running, 'start': s.start, 'acc': s.acc, 'laps': s.laps});
+  static Future<void> setStopwatch(StopwatchState s) =>
+      channel.invokeMethod('setStopwatch', {'running': s.running, 'start': s.start, 'acc': s.acc, 'laps': s.laps});
 
   // ---------------- ringtone / buttons / misc ----------------
 
@@ -148,18 +182,18 @@ abstract final class NativeApi {
   /// Opens the system tone picker; returns the new name, or null if cancelled.
   static Future<String?> pickRingtone() => channel.invokeMethod<String>('pickRingtone');
 
-  /// Opens a video picker and copies the file; returns the new name, or null if cancelled.
+  /// Opens a video picker and copies the file (converting it first if the phone can't show it,
+  /// see [videoProgress]); returns the new name, or null if cancelled.
   static Future<String?> pickVideo() => channel.invokeMethod<String>('pickVideo');
 
   /// Streaks for the native "Good morning" screen: day -> streak if that day ends clean.
   /// Native looks up the day of the OFF (yyyy-MM-dd) and shows nothing if it's missing.
   static Future<void> setStreakCache(Map<DateTime, int> ifClean) => channel.invokeMethod('setStreakCache', {
-        'json': jsonEncode({
-          for (final e in ifClean.entries)
-            '${e.key.year}-${e.key.month.toString().padLeft(2, '0')}-${e.key.day.toString().padLeft(2, '0')}':
-                e.value,
-        }),
-      });
+    'json': jsonEncode({
+      for (final e in ifClean.entries)
+        '${e.key.year}-${e.key.month.toString().padLeft(2, '0')}-${e.key.day.toString().padLeft(2, '0')}': e.value,
+    }),
+  });
 
   /// Ring screen image name, or null if none is set.
   static Future<String?> getImageName() => channel.invokeMethod<String>('getImageName');

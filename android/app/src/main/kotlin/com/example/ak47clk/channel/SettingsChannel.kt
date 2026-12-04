@@ -8,6 +8,8 @@ import android.provider.Settings
 import android.util.Log
 import com.example.ak47clk.ButtonPrefs
 import com.example.ak47clk.Io
+import com.example.ak47clk.MainActivity
+import com.example.ak47clk.VideoConverter
 import com.example.ak47clk.RingLog
 import com.example.ak47clk.RingtoneStore
 import io.flutter.plugin.common.MethodCall
@@ -103,12 +105,15 @@ class SettingsChannel(private val activity: Activity) : ChannelHandler {
             // runCatching also catches OutOfMemoryError on a huge image.
             val app = activity.applicationContext
             Io.run({
-                if (video) RingtoneStore.saveVideo(app, src) else RingtoneStore.saveImage(app, src)
-                if (video) RingtoneStore.name(app) else RingtoneStore.imageName(app)
+                if (video) RingtoneStore.saveVideo(app, src) else { RingtoneStore.saveImage(app, src); null }
             }) { r ->
-                r.onSuccess { res.success(it) }.onFailure { e ->
+                r.onSuccess { pendingVideo ->
+                    if (pendingVideo != null) convertVideo(pendingVideo, res)
+                    else res.success(if (video) RingtoneStore.name(app) else RingtoneStore.imageName(app))
+                }.onFailure { e ->
                     Log.e(TAG, "Saving ${if (video) "video" else "image"} failed", e)
-                    if (video) res.error("VIDEO_ERROR", "Could not save video", e.message)
+                    if (e is RingtoneStore.UnsupportedVideoException) res.error("VIDEO_UNSUPPORTED", e.message, null)
+                    else if (video) res.error("VIDEO_ERROR", "Could not save video", e.message)
                     else res.error("IMAGE_ERROR", "Could not use that image", e.message)
                 }
             }
@@ -126,6 +131,28 @@ class SettingsChannel(private val activity: Activity) : ChannelHandler {
             res.success(null) // cancelled
         }
         return true
+    }
+
+    /** The phone can't show this video smoothly (e.g. AV1): convert it once, then store it. Progress -> Dart. */
+    private fun convertVideo(p: RingtoneStore.PendingVideo, res: MethodChannel.Result) {
+        val app = activity.applicationContext
+        val out = RingtoneStore.convertedFile(app)
+        MainActivity.notifyVideoProgress(0)
+        VideoConverter.convert(app, p.file, out, onProgress = { MainActivity.notifyVideoProgress(it) }) { e ->
+            p.file.delete()
+            MainActivity.notifyVideoProgress(-1)
+            if (e != null) {
+                res.error("VIDEO_ERROR", "Couldn't convert that video. Pick another one.", e.message)
+                return@convert
+            }
+            try {
+                RingtoneStore.storeVideo(app, out, p.name)
+                res.success(RingtoneStore.name(app))
+            } catch (e2: Exception) {
+                out.delete()
+                res.error("VIDEO_ERROR", "Could not save video", e2.message)
+            }
+        }
     }
 
     private companion object {

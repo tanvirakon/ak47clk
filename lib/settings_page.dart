@@ -237,7 +237,12 @@ class _SettingsPageState extends State<SettingsPage> {
           _sectionHeader('Ringing', dim),
           _row(
             title: 'Alarm ringtone',
-            trailing: _valueTrailing(_ringtoneName, _savingVideo, dim),
+            trailing: ValueListenableBuilder<int>(
+              valueListenable: NativeApi.videoProgress,
+              builder: (_, p, __) => _savingVideo && p >= 0
+                  ? _valueTrailing('Converting video… $p%', false, dim)
+                  : _valueTrailing(_ringtoneName, _savingVideo, dim),
+            ),
             onTap: _pickRingtone,
           ),
           _row(

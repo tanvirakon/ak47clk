@@ -81,6 +81,8 @@ class AlarmActivity : AppCompatActivity() {
         ringHour = hour
         ringMinute = minute
         ringAlarmId = alarmId
+        currentRef = java.lang.ref.WeakReference(this)
+        MainActivity.notifyRingChanged()
         setupSwipeToDismiss()
         registerPowerButton()
         quietServiceNotification()
@@ -113,9 +115,50 @@ class AlarmActivity : AppCompatActivity() {
     companion object {
         /** Set true once the alarm video is actually playing (AlarmService checks this for its tone fallback). */
         @Volatile var videoStarted = false
+
+        private var currentRef: java.lang.ref.WeakReference<AlarmActivity>? = null
+
+        /** The ring screen that's still ringing right now (main thread), or null. Not during the greeting after OFF. */
+        fun current(): AlarmActivity? = currentRef?.get()?.takeIf { !it.isFinishing && !it.buttonDone && !it.closing }
     }
 
+    val alarmId get() = ringAlarmId
+    val ringTime get() = ringHour to ringMinute
+
+    /**
+     * Turned off from outside the screen (app banner, notification button, group switched off in the app).
+     * Same as swiping OFF (logged), but no greeting: the user is somewhere else.
+     */
+    fun turnOffFromOutside() {
+        if (buttonDone) return
+        buttonDone = true
+        dismissAlarm(greet = false)
+    }
+
+    // Power-button detection: only while this screen is (or just was) in front, so a screen timeout
+    // with the ring screen in the background never snoozes / turns off the alarm by itself.
+    private var resumed = false
+    private var pausedAt = 0L
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+    }
+
+    override fun onPause() {
+        resumed = false
+        pausedAt = android.os.SystemClock.elapsedRealtime()
+        super.onPause()
+    }
+
+    private val powerPressCounts
+        get() = resumed || android.os.SystemClock.elapsedRealtime() - pausedAt < 1500 // power press pauses us first
+
     private var videoPlayer: MediaPlayer? = null
+    /** The texture the video player draws into; kept across screen off/on (see startVideo). */
+    private var videoTexture: android.graphics.SurfaceTexture? = null
+    private var pictureShown = false
+    private val PICTURE_TIMEOUT_MS = 3000L
 
     // ---------------- hardware buttons (Settings > Buttons while ringing) ----------------
     private var ringHour = 0
@@ -179,7 +222,7 @@ class AlarmActivity : AppCompatActivity() {
         if (ButtonPrefs.get(this, ButtonPrefs.POWER) == ButtonPrefs.NOTHING) return
         val r = object : android.content.BroadcastReceiver() {
             override fun onReceive(c: Context, i: Intent) {
-                if (i.action == Intent.ACTION_SCREEN_OFF) runButtonAction(ButtonPrefs.POWER)
+                if (i.action == Intent.ACTION_SCREEN_OFF && powerPressCounts) runButtonAction(ButtonPrefs.POWER)
             }
         }
         try {
@@ -204,15 +247,27 @@ class AlarmActivity : AppCompatActivity() {
 
         texture.surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, w: Int, h: Int) {
-                // Screen turned off/on or app switched away and back: the surface is recreated.
-                // Re-attach the SAME player (a second one = doubled audio + a frozen picture).
-                videoPlayer?.let { p ->
+                // Screen turned off/on, lock screen, or app switched away and back: the view made a new
+                // texture. Hand it back the one the player draws into, so the picture never gets lost
+                // (switching a playing MediaPlayer to a new surface = sound but black screen on some phones).
+                val p = videoPlayer
+                if (p != null) {
+                    val saved = videoTexture
                     try {
-                        p.setSurface(android.view.Surface(st))
-                        centerCrop(texture, p.videoWidth, p.videoHeight)
-                    } catch (e: Exception) { Log.e("AlarmActivity", "Re-attach video failed", e) }
+                        if (saved != null && saved !== st) texture.setSurfaceTexture(saved)
+                        else p.setSurface(android.view.Surface(st))
+                    } catch (e: Exception) {
+                        Log.e("AlarmActivity", "Keep video texture failed, re-attaching", e)
+                        try {
+                            videoTexture = st
+                            p.setSurface(android.view.Surface(st))
+                            p.seekTo(p.currentPosition) // forces a fresh frame onto the new surface
+                        } catch (e2: Exception) { Log.e("AlarmActivity", "Re-attach video failed", e2) }
+                    }
+                    centerCrop(texture, p.videoWidth, p.videoHeight)
                     return
                 }
+                videoTexture = st
                 try {
                     videoPlayer = MediaPlayer().apply {
                         setAudioAttributes(
@@ -225,11 +280,18 @@ class AlarmActivity : AppCompatActivity() {
                         setSurface(android.view.Surface(st))
                         isLooping = true // loops until swiped off
                         setOnVideoSizeChangedListener { _, vw, vh -> centerCrop(texture, vw, vh) }
+                        setOnInfoListener { _, what, _ ->
+                            if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) pictureShown = true
+                            false
+                        }
                         setOnPreparedListener {
                             if (silenced) it.setVolume(0f, 0f)
                             it.start()
                             videoStarted = true
                             AlarmService.getInstance()?.stopToneOnly() // in case fallback tone kicked in
+                            // Sound but no picture (e.g. AV1 with only a slow software decoder): don't leave
+                            // a black screen; keep the video's sound and show the normal ring look.
+                            checkPictureLater(texture)
                         }
                         setOnErrorListener { _, what, extra ->
                             Log.e("AlarmActivity", "Video error $what/$extra, falling back to tone")
@@ -247,8 +309,8 @@ class AlarmActivity : AppCompatActivity() {
                 videoPlayer?.let { centerCrop(texture, it.videoWidth, it.videoHeight) }
             }
             override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean {
-                // Keep playing (sound continues); just detach from the dying surface.
-                try { videoPlayer?.setSurface(null) } catch (_: Exception) {}
+                // Keep the player's texture alive while it plays (released in onDestroy); reused above.
+                if (videoPlayer != null && st === videoTexture) return false
                 return true
             }
             override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) {}
@@ -264,6 +326,30 @@ class AlarmActivity : AppCompatActivity() {
         val m = android.graphics.Matrix()
         m.setScale(vw * scale / w, vh * scale / h, w / 2, h / 2)
         view.setTransform(m)
+    }
+
+    /** Judge only while the screen is in front (screen off / lock screen can delay the first frame). */
+    private fun checkPictureLater(v: View) {
+        v.postDelayed({
+            when {
+                pictureShown || videoPlayer == null || isFinishing -> {}
+                !resumed -> checkPictureLater(v)
+                else -> pictureFailed()
+            }
+        }, PICTURE_TIMEOUT_MS)
+    }
+
+    /** The video plays (sound) but its picture never appeared: normal look, video sound keeps going. */
+    private fun pictureFailed() {
+        Log.w("AlarmActivity", "Video picture never rendered, showing the normal ring look")
+        findViewById<View>(R.id.videoView).visibility = View.GONE
+        if (!showImage()) {
+            findViewById<View>(R.id.scrimTop).visibility = View.GONE
+            findViewById<View>(R.id.scrimBottom).visibility = View.GONE
+            findViewById<View>(R.id.pulseRing1).visibility = View.VISIBLE
+            findViewById<View>(R.id.pulseRing2).visibility = View.VISIBLE
+            startPulse()
+        }
     }
 
     /** Video unusable: back to the normal look + tone (service fallback handles audio if running). */
@@ -447,6 +533,10 @@ class AlarmActivity : AppCompatActivity() {
             val n = androidx.core.app.NotificationCompat.Builder(this, "alarm_ongoing")
                 .setSmallIcon(R.mipmap.launcher_icon)
                 .setContentTitle("Alarm ringing")
+                .setContentText("Tap to open")
+                // Way back to this screen after leaving it (it's hidden from Recents), or turn it off from here.
+                .setContentIntent(Ringing.openScreenIntent(this, ringAlarmId, ringHour, ringMinute))
+                .addAction(Ringing.offAction(this))
                 .setOngoing(true)
                 .setSilent(true)
                 .build()
@@ -468,7 +558,7 @@ class AlarmActivity : AppCompatActivity() {
      * Off (or the end of a snooze). Repeating / later alarms are already scheduled by AlarmStore.onFired,
      * so nothing is cancelled in AlarmManager here: just stop the ringing and close.
      */
-    private fun dismissAlarm(log: Boolean = true) {
+    private fun dismissAlarm(log: Boolean = true, greet: Boolean = log) {
         Log.d("AlarmActivity", "Dismissing alarm $ringAlarmId ($ringHour:$ringMinute)")
         buttonDone = true // the greeting may stay a moment: hardware buttons must not turn it off twice
         if (log) RingLog.log(this, "off", ringAlarmId)
@@ -477,7 +567,7 @@ class AlarmActivity : AppCompatActivity() {
         AlarmService.requestStop(ringAlarmId)
         stopAlarm()
 
-        if (log) showGreetingThenFinish() else finish()
+        if (greet) showGreetingThenFinish() else finish()
     }
 
     private var closing = false
@@ -500,9 +590,18 @@ class AlarmActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.greetingSub).text = when {
             !info.single -> "Turn the series off in the app\nto make it a clean morning"
             info.snoozed -> "You're up. Have a good day"
-            else -> RingLog.streakIfCleanToday(this)?.takeIf { it > 0 }
-                ?.let { "Up on the first ring\n$it-day streak" }
-                ?: "Up on the first ring"
+            else -> "Up on the first ring"
+        }
+
+        // Bottom stats row: alarm time · up at · streak (only when this morning keeps it going; always positive).
+        val timeFmt = android.text.format.DateFormat.getTimeFormat(this)
+        findViewById<TextView>(R.id.greetAlarm).text = timeFmt.format(java.util.Date(info.runStart))
+        findViewById<TextView>(R.id.greetUp).text = timeFmt.format(java.util.Date())
+        val streak = if (info.single && !info.snoozed) RingLog.streakIfCleanToday(this)?.takeIf { it > 0 } else null
+        if (streak != null) {
+            findViewById<TextView>(R.id.greetStreak).text = if (streak == 1) "1 day" else "$streak days"
+        } else {
+            findViewById<View>(R.id.greetStreakCol).visibility = View.GONE
         }
 
         fun close() {
@@ -513,7 +612,7 @@ class AlarmActivity : AppCompatActivity() {
         overlay.setOnClickListener { close() }
         overlay.visibility = View.VISIBLE
         overlay.animate().alpha(1f).setDuration(220).start()
-        overlay.postDelayed({ close() }, 1800)
+        overlay.postDelayed({ close() }, 2600) // a little longer than before: there's a stats row to read
     }
 
     private fun stopAlarm() {
@@ -529,10 +628,19 @@ class AlarmActivity : AppCompatActivity() {
     
     override fun onDestroy() {
         super.onDestroy()
+        if (currentRef?.get() === this) currentRef = null
+        MainActivity.notifyRingChanged()
         screenOffReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) {} }
         screenOffReceiver = null
         pulseAnimators.forEach { it.cancel() }
         stopAlarm()
+        // Kept alive by onSurfaceTextureDestroyed while detached; the view releases it itself if it still owns it.
+        videoTexture?.let { st ->
+            if (findViewById<android.view.TextureView>(R.id.videoView)?.surfaceTexture !== st) {
+                try { st.release() } catch (_: Exception) {}
+            }
+        }
+        videoTexture = null
         if (wakeLock?.isHeld == true) {
             wakeLock?.release()
         }

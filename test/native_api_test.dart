@@ -46,7 +46,33 @@ void main() {
     expect(s.init && s.running, isTrue);
     expect(s.laps, [1, 2]);
     await NativeApi.setStopwatch(s);
-    expect(calls.last.arguments, {'running': true, 'start': 10, 'acc': 20, 'laps': [1, 2]});
+    expect(calls.last.arguments, {
+      'running': true,
+      'start': 10,
+      'acc': 20,
+      'laps': [1, 2],
+    });
+  });
+
+  test('getRinging: null when quiet, typed info while ringing', () async {
+    expect(await NativeApi.getRinging(), isNull);
+    messenger.setMockMethodCallHandler(NativeApi.channel, (call) async {
+      if (call.method == 'getRinging') return '{"id":100001,"title":"Gym","hour":6,"minute":20}';
+      return null;
+    });
+    final r = (await NativeApi.getRinging())!;
+    expect((r.id, r.title, r.hour, r.minute), (100001, 'Gym', 6, 20));
+  });
+
+  test('ringChanged event bumps the notifier', () async {
+    NativeApi.listen();
+    final before = NativeApi.ringChanged.value;
+    await messenger.handlePlatformMessage(
+      NativeApi.channel.name,
+      NativeApi.channel.codec.encodeMethodCall(const MethodCall('ringChanged')),
+      (_) {},
+    );
+    expect(NativeApi.ringChanged.value, before + 1);
   });
 
   test('missingPermissions', () async {
@@ -60,7 +86,10 @@ void main() {
     NativeApi.openTab.addListener(l);
     for (var i = 0; i < 2; i++) {
       await messenger.handlePlatformMessage(
-          NativeApi.channel.name, NativeApi.channel.codec.encodeMethodCall(const MethodCall('openTab', 2)), (_) {});
+        NativeApi.channel.name,
+        NativeApi.channel.codec.encodeMethodCall(const MethodCall('openTab', 2)),
+        (_) {},
+      );
     }
     NativeApi.openTab.removeListener(l);
     expect(NativeApi.openTab.value, 2);

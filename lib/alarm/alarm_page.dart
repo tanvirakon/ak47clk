@@ -12,6 +12,7 @@ import 'alarm_card.dart';
 import 'alarm_editor_sheet.dart';
 import 'bubble_fab.dart';
 import 'permission_banner.dart';
+import 'ringing_banner.dart';
 
 /// True while alarm cards are being selected (HomeShell hides the tab bar + gear, locks swiping).
 final ValueNotifier<bool> alarmSelecting = ValueNotifier(false);
@@ -42,6 +43,7 @@ class _AlarmPageState extends State<AlarmPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _checkPermissions();
     _loadAlarms();
+    NativeApi.ringChanged.addListener(_onRingChanged);
     // Keep the "Rings in" header current.
     _heroTick = Timer.periodic(const Duration(seconds: 15), (_) {
       if (mounted && !_selecting && _alarmGroups.isNotEmpty) setState(() {});
@@ -51,6 +53,7 @@ class _AlarmPageState extends State<AlarmPage> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    NativeApi.ringChanged.removeListener(_onRingChanged);
     _heroTick?.cancel();
     _permWatch?.cancel();
     alarmSelecting.value = false;
@@ -71,6 +74,9 @@ class _AlarmPageState extends State<AlarmPage> with WidgetsBindingObserver {
   }
 
   // ---------- data ----------
+
+  /// A ring started / stopped: a Once alarm may have switched itself off, a snooze may be pending.
+  void _onRingChanged() => unawaited(_loadAlarms());
 
   void _toast(String msg) {
     if (!mounted) return;
@@ -436,6 +442,7 @@ class _AlarmPageState extends State<AlarmPage> with WidgetsBindingObserver {
               else
                 _hero(theme.colorScheme.onSurface, dim),
               if (!_selecting) ...[
+                const RingingBanner(),
                 for (final key in _missingPerms) PermissionBanner(permission: key, onOpened: _watchPermissions),
                 if (_missingPerms.isNotEmpty) const SizedBox(height: 4),
               ],

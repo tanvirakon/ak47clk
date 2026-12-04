@@ -1,5 +1,7 @@
 // lib/alarm/alarm_card.dart
-// One card in the Alarm list: a single alarm (big time) or an interval group (expandable chips).
+// One card in the Alarm list. Layout for both kinds: days in small caps → big time → chips
+// (label, interval, count, snooze / skip status), switch on the right. Interval groups expand
+// to show every ring.
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../clock_widgets.dart';
@@ -23,186 +25,160 @@ class AlarmCard extends StatelessWidget {
     required this.onDeleteAlarm,
   });
 
-  /// "Daily" / "Sat, Mon" / "Once", or the snooze / skip status while one is active.
-  static String repeatSub(AlarmGroup g) {
-    if (g.isSnoozed) {
-      return 'Snoozed · rings ${DateFormat('h:mm a').format(DateTime.fromMillisecondsSinceEpoch(g.snoozeAt!))}';
+  /// Top line: "SAT · MON · TUE" / "DAILY" / "ONCE · TOMORROW".
+  static String daysLine(AlarmGroup g) {
+    if (g.days == AlarmGroup.daily) return 'DAILY';
+    if (g.days != 0) {
+      return AlarmGroup.weekOrder.where((d) => g.days & (1 << d.$1) != 0).map((d) => d.$2.toUpperCase()).join(' · ');
     }
-    if (g.isSkipping && g.skipAt > 0) {
-      return 'Skipping ${AlarmGroup.dayWord(DateTime.fromMillisecondsSinceEpoch(g.skipAt))}';
-    }
-    return AlarmGroup.repeatText(g.days);
+    final next = g.isEnabled && g.nextAt != null ? DateTime.fromMillisecondsSinceEpoch(g.nextAt!) : null;
+    return next == null ? 'ONCE' : 'ONCE · ${AlarmGroup.dayWord(next).toUpperCase()}';
   }
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cardColor = softSurfaceOf(context);
     final fg = isDark ? Colors.white : Colors.black87;
     final dim = dimOf(context);
+    final bright = group.switchOn && !group.isSkipping; // skipped = switch on, text dimmed
 
     // Long-press = select mode (delete); swiping left/right always changes tabs.
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
-      decoration: BoxDecoration(color: cardColor, borderRadius: BorderRadius.circular(24)),
+      decoration: BoxDecoration(color: softSurfaceOf(context), borderRadius: BorderRadius.circular(24)),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
           borderRadius: BorderRadius.circular(24),
           onLongPress: onLongPress,
           onTap: onTap,
-          child: group.single ? _singleContent(context, fg, dim) : _intervalContent(context, isDark, fg, dim),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 12, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            daysLine(group),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: capsLabel(bright ? accentOf(context) : dim),
+                          ),
+                          const SizedBox(height: 4),
+                          _time(fg, dim, bright),
+                          ..._chips(context, isDark, dim),
+                        ],
+                      ),
+                    ),
+                    if (!group.single && !selecting)
+                      AnimatedRotation(
+                        turns: group.isExpanded ? 0.5 : 0,
+                        duration: const Duration(milliseconds: 200),
+                        child: Icon(Icons.expand_more_rounded, color: dim),
+                      ),
+                    selecting
+                        ? _SelectMark(selected: selected)
+                        : BouncySwitch(value: group.switchOn, onChanged: (_) => onSwitch()),
+                  ],
+                ),
+                if (!group.single)
+                  AnimatedSize(
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOut,
+                    child:
+                        group.isExpanded
+                            ? Padding(
+                              padding: const EdgeInsets.only(top: 14, right: 8),
+                              child: Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [for (final a in group.alarms) _alarmChip(a, isDark, dim)],
+                              ),
+                            )
+                            : const SizedBox(width: double.infinity),
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );
   }
 
-  Widget _trailing() => selecting ? _SelectMark(selected: selected) : BouncySwitch(value: group.switchOn, onChanged: (_) => onSwitch());
-
-  Widget _intervalContent(BuildContext context, bool isDark, Color fg, Color dim) {
-    final bright = group.switchOn && !group.isSkipping; // skipped = switch on, text dimmed
-
-    // Subtitle: "every 10 min · 7 alarms · Daily"
-    String subtitle = '${group.alarms.length} alarm${group.alarms.length == 1 ? '' : 's'}';
-    if (group.isInterval) {
-      subtitle = 'every ${group.interval} min · $subtitle';
-      if (group.crossesMidnight) subtitle += ' · overnight';
+  /// Big time: "6:30 AM" for a single alarm, "6:00 AM – 7:00 AM" for a series.
+  Widget _time(Color fg, Color dim, bool bright) {
+    final big = TextStyle(
+      fontSize: group.single ? 40 : 34,
+      height: 1.1,
+      fontWeight: FontWeight.w300,
+      color: bright ? fg : dim,
+    );
+    final period = TextStyle(fontSize: 13, color: dim);
+    List<Widget> part(int h, int m) {
+      final dt = DateTime(2000, 1, 1, h, m);
+      return [
+        Text(DateFormat('h:mm').format(dt), style: big),
+        const SizedBox(width: 4),
+        Text(DateFormat('a').format(dt), style: period),
+      ];
     }
-    subtitle += ' · ${repeatSub(group)}';
 
-    final timeStyle = TextStyle(fontSize: 34, fontWeight: FontWeight.w300, color: bright ? fg : dim);
-    final periodStyle = TextStyle(fontSize: 13, color: dim);
-    // Same visual weight as a single alarm: "6:00 AM – 7:00 AM" big, details below.
-    final Widget title = group.isInterval
-        ? FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                for (final (i, (h, m)) in [(group.fromHour!, group.fromMinute!), (group.toHour!, group.toMinute!)]
-                    .indexed) ...[
-                  if (i == 1) Text(' – ', style: timeStyle.copyWith(color: dim)),
-                  Text(DateFormat('h:mm').format(DateTime(2000, 1, 1, h, m)), style: timeStyle),
-                  const SizedBox(width: 4),
-                  Text(DateFormat('a').format(DateTime(2000, 1, 1, h, m)), style: periodStyle),
-                ],
-              ],
-            ),
-          )
-        : Text(group.title, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w300, color: bright ? fg : dim));
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 14, 12, 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    title,
-                    const SizedBox(height: 2),
-                    Text(subtitle,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: group.isSnoozed ? accentOf(context) : dim, fontSize: 13)),
-                  ],
-                ),
-              ),
-              if (!selecting)
-                AnimatedRotation(
-                  turns: group.isExpanded ? 0.5 : 0,
-                  duration: const Duration(milliseconds: 200),
-                  child: Icon(Icons.expand_more_rounded, color: dim),
-                ),
-              _trailing(),
-            ],
-          ),
-          AnimatedSize(
-            duration: const Duration(milliseconds: 200),
-            curve: Curves.easeOut,
-            child: group.isExpanded
-                ? Padding(
-                    padding: const EdgeInsets.only(top: 14, right: 8),
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [for (final a in group.alarms) _alarmChip(a, isDark, dim)],
-                    ),
-                  )
-                : const SizedBox(width: double.infinity),
-          ),
-        ],
+    final List<Widget> children;
+    if (group.isInterval) {
+      children = [
+        ...part(group.fromHour!, group.fromMinute!),
+        Text(' – ', style: big.copyWith(color: dim)),
+        ...part(group.toHour!, group.toMinute!),
+      ];
+    } else if (group.alarms.isNotEmpty && (group.single || group.alarms.length == 1)) {
+      children = part(group.alarms.first.hour, group.alarms.first.minute);
+    } else {
+      children = [Text(group.title, style: big.copyWith(fontSize: 22))]; // legacy "Individual alarms"
+    }
+    return FittedBox(
+      fit: BoxFit.scaleDown, // long ranges + large phone fonts
+      alignment: Alignment.centerLeft,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: children,
       ),
     );
   }
 
-  /// Card body for a normal alarm: big time, label / repeat, switch.
-  Widget _singleContent(BuildContext context, Color fg, Color dim) {
-    final bright = group.switchOn && !group.isSkipping;
-    final a = group.alarms.isNotEmpty ? group.alarms.first : null;
-    final dt = DateTime(2000, 1, 1, a?.hour ?? 0, a?.minute ?? 0);
-    final sub = (group.label?.isNotEmpty ?? false) ? '${group.label} · ${repeatSub(group)}' : repeatSub(group);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 14, 12, 14),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.baseline,
-                    textBaseline: TextBaseline.alphabetic,
-                    children: [
-                      Text(DateFormat('h:mm').format(dt),
-                          style: TextStyle(fontSize: 38, fontWeight: FontWeight.w300, color: bright ? fg : dim)),
-                      const SizedBox(width: 6),
-                      Text(DateFormat('a').format(dt), style: TextStyle(fontSize: 14, color: dim)),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 2),
-                // Picked weekdays read faster as a letter row; status text (snooze/skip/Once/Daily) stays text.
-                if (group.repeats && group.days != AlarmGroup.daily && !group.isSnoozed && !group.isSkipping)
-                  Row(
-                    children: [
-                      if (group.label?.isNotEmpty ?? false)
-                        Flexible(
-                          child: Padding(
-                            padding: const EdgeInsets.only(right: 10),
-                            child: Text(group.label!,
-                                maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: dim, fontSize: 13)),
-                          ),
-                        ),
-                      Flexible(
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerLeft,
-                          child: Opacity(opacity: bright ? 1 : 0.5, child: _DayLetters(days: group.days, dim: dim)),
-                        ),
-                      ),
-                    ],
-                  )
-                else
-                  Text(sub,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: group.isSnoozed ? accentOf(context) : dim, fontSize: 13)),
-              ],
-            ),
-          ),
-          _trailing(),
-        ],
-      ),
-    );
+  /// Chip row under the time; empty (no gap) for a plain single alarm.
+  List<Widget> _chips(BuildContext context, bool isDark, Color dim) {
+    final accent = accentOf(context);
+    final bg = isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.05);
+    final chips = <Widget>[
+      if (group.isSnoozed)
+        _Chip(
+          icon: Icons.snooze_rounded,
+          text: 'SNOOZED · ${DateFormat('h:mm a').format(DateTime.fromMillisecondsSinceEpoch(group.snoozeAt!))}',
+          fg: accent,
+          bg: accent.withValues(alpha: 0.15),
+        ),
+      if (group.isSkipping && group.skipAt > 0)
+        _Chip(
+          icon: Icons.event_busy_outlined,
+          text: 'SKIPPING ${AlarmGroup.dayWord(DateTime.fromMillisecondsSinceEpoch(group.skipAt)).toUpperCase()}',
+          fg: accent,
+          bg: accent.withValues(alpha: 0.15),
+        ),
+      if (group.label?.isNotEmpty ?? false)
+        _Chip(icon: Icons.label_outline_rounded, text: group.label!, fg: dim, bg: bg, caps: false),
+      if (group.isInterval) _Chip(icon: Icons.repeat_rounded, text: 'EVERY ${group.interval} MIN', fg: dim, bg: bg),
+      if (!group.single)
+        _Chip(text: '${group.alarms.length} ALARM${group.alarms.length == 1 ? '' : 'S'}', fg: dim, bg: bg),
+      if (group.crossesMidnight) _Chip(icon: Icons.bedtime_outlined, text: 'OVERNIGHT', fg: dim, bg: bg),
+    ];
+    if (chips.isEmpty) return const [];
+    return [const SizedBox(height: 10), Wrap(spacing: 6, runSpacing: 6, children: chips)];
   }
 
   Widget _alarmChip(Alarm alarm, bool isDark, Color dim) {
@@ -219,6 +195,7 @@ class AlarmCard extends StatelessWidget {
           IconButton(
             visualDensity: VisualDensity.compact,
             iconSize: 16,
+            tooltip: 'Delete ${alarm.formattedTime}',
             icon: Icon(Icons.close, color: dim),
             onPressed: () => onDeleteAlarm(alarm),
           ),
@@ -228,29 +205,33 @@ class AlarmCard extends StatelessWidget {
   }
 }
 
-/// S M T W T F S, ringing days in accent (Sat → Fri like the picker).
-class _DayLetters extends StatelessWidget {
-  final int days;
-  final Color dim;
-  const _DayLetters({required this.days, required this.dim});
+/// Small rounded tag: optional icon + short (usually caps) text.
+class _Chip extends StatelessWidget {
+  final IconData? icon;
+  final String text;
+  final Color fg, bg;
+  final bool caps;
+  const _Chip({this.icon, required this.text, required this.fg, required this.bg, this.caps = true});
 
   @override
   Widget build(BuildContext context) {
-    final accent = accentOf(context);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (final (bit, name) in AlarmGroup.weekOrder)
-          Padding(
-            padding: const EdgeInsets.only(right: 7),
-            child: Text(name[0],
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: days & (1 << bit) != 0 ? FontWeight.w700 : FontWeight.w400,
-                  color: days & (1 << bit) != 0 ? accent : dim.withValues(alpha: 0.5),
-                )),
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(8)),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[Icon(icon, size: 14, color: fg), const SizedBox(width: 4)],
+          Flexible(
+            child: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: caps ? capsLabel(fg).copyWith(letterSpacing: 0.8) : TextStyle(color: fg, fontSize: 12),
+            ),
           ),
-      ],
+        ],
+      ),
     );
   }
 }

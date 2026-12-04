@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 
-/** Buttons + swipe on the timer / stopwatch notifications. */
+/** Notification buttons: timer / stopwatch controls + swipe, and "Turn off" on a ringing alarm. */
 class ClockActionReceiver : BroadcastReceiver() {
     companion object {
         const val TIMER_TOGGLE = "com.example.ak47clk.TIMER_TOGGLE"
@@ -20,6 +20,10 @@ class ClockActionReceiver : BroadcastReceiver() {
 
     override fun onReceive(c: Context, intent: Intent) {
         try {
+            if (intent.action == Ringing.ACTION_OFF) {
+                Ringing.stop(c)
+                return
+            }
             when (intent.action) {
                 TIMER_TOGGLE -> TimerStore.toggle(c)
                 TIMER_ADD -> TimerStore.addMinute(c)

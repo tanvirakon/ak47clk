@@ -36,6 +36,10 @@ bool _isDark(BuildContext context) => Theme.of(context).brightness == Brightness
 /// Secondary text / icon color.
 Color dimOf(BuildContext context) => _isDark(context) ? Colors.white54 : Colors.black54;
 
+/// Small spaced-caps label used above big numbers ("START", "EVERY", "MON · WED").
+TextStyle capsLabel(Color color) =>
+    TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: 1.4);
+
 /// Soft card / panel background.
 Color softSurfaceOf(BuildContext context) =>
     _isDark(context) ? const Color(0xFF1E1F23) : const Color(0xFFF3F4F7);

@@ -56,6 +56,13 @@ class AlarmService : Service() {
     private var isStopped = true
     private var lastStartId = 0
     private var currentId = -1
+    private var currentTime = 0 to 0
+
+    /** Alarm id ringing now, or null once stopped. */
+    val ringingId: Int? get() = if (isStopped) null else currentId
+
+    /** hour to minute of the current ring. */
+    val ringTime: Pair<Int, Int>? get() = if (isStopped) null else currentTime
 
     /** Button set to "Silence": sound + vibration stopped, ring screen stays until swiped. */
     @Volatile var silenced = false
@@ -74,25 +81,19 @@ class AlarmService : Service() {
         val hour = intent?.getIntExtra(AlarmScheduler.EXTRA_HOUR, 0) ?: 0
         val minute = intent?.getIntExtra(AlarmScheduler.EXTRA_MINUTE, 0) ?: 0
 
-        val alarmIntent = Intent(this, AlarmActivity::class.java).apply {
-            putExtra(AlarmScheduler.EXTRA_HOUR, hour)
-            putExtra(AlarmScheduler.EXTRA_MINUTE, minute)
-            putExtra(AlarmScheduler.EXTRA_ID, ringId)
-            addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
-            )
-        }
+        val openScreen = Ringing.openScreenIntent(this, ringId, hour, minute)
 
         // Must come first on every start: after startForegroundService(), Android kills the app
         // if startForeground() isn't called within a few seconds.
-        startForeground(NOTIF_ID, buildNotification(ringId, hour, minute, alarmIntent))
+        startForeground(NOTIF_ID, buildNotification(ringId, hour, minute, openScreen))
 
         // A new ring (or the same one again): drop whatever was ringing before, then start fresh.
         releaseRing()
         isStopped = false
         silenced = false
         currentId = ringId
+        currentTime = hour to minute
+        MainActivity.notifyRingChanged() // app open? show the "Alarm ringing" banner
 
         // Keeps the CPU (playback) running and wakes the screen on devices that ignore the activity flags.
         @Suppress("DEPRECATION")
@@ -117,11 +118,11 @@ class AlarmService : Service() {
             startAlarmSound()
         }
 
-        launchActivity(alarmIntent)
+        launchActivity(Ringing.screenIntent(this, ringId, hour, minute))
         return START_NOT_STICKY // never restart after being killed: a dismissed alarm must stay quiet
     }
 
-    private fun buildNotification(ringId: Int, hour: Int, minute: Int, alarmIntent: Intent): Notification {
+    private fun buildNotification(ringId: Int, hour: Int, minute: Int, pi: PendingIntent): Notification {
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             // Old channel played the system default sound on top of our ringtone. Channels are
@@ -137,11 +138,6 @@ class AlarmService : Service() {
                 }
             )
         }
-        val pi = PendingIntent.getActivity(
-            this, hour * 100 + minute, alarmIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or
-                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
-        )
         // If Android blocks the full-screen launch (phone in use, no "Display over other apps"),
         // this pops up as a heads-up instead: say what it is and that a tap opens the ring screen.
         val label = AlarmScheduler.ringLabel(this, ringId)
@@ -156,6 +152,7 @@ class AlarmService : Service() {
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setFullScreenIntent(pi, true)
+            .addAction(Ringing.offAction(this))
             .setAutoCancel(true)
             .setSilent(true)
             .build()
@@ -245,6 +242,7 @@ class AlarmService : Service() {
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         // With the latest start id: if a new ring was started meanwhile, the service keeps running for it.
         stopSelf(lastStartId)
+        MainActivity.notifyRingChanged() // hide the app's "Alarm ringing" banner
     }
 
     override fun onDestroy() {

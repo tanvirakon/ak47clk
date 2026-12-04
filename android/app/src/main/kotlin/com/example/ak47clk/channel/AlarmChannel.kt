@@ -5,6 +5,7 @@ import com.example.ak47clk.AlarmScheduler
 import com.example.ak47clk.AlarmStore
 import com.example.ak47clk.Io
 import com.example.ak47clk.RingLog
+import com.example.ak47clk.Ringing
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
@@ -51,18 +52,31 @@ class AlarmChannel(private val c: Context) : ChannelHandler {
             }
 
             "setGroupEnabled" -> {
-                AlarmStore.setEnabled(c, call.int("groupId"), call.argument<Boolean>("enabled")!!)
+                val enabled = call.argument<Boolean>("enabled")!!
+                // Off in the app = stop it now too, including a ring that's going on (the app is where a series is stopped).
+                if (!enabled) Ringing.stopIfInGroup(c, call.int("groupId"))
+                AlarmStore.setEnabled(c, call.int("groupId"), enabled)
+                result.success(true)
+            }
+
+            // "Alarm ringing" banner in the app.
+            "getRinging" -> result.success(Ringing.infoJson(c))
+
+            "stopRinging" -> {
+                Ringing.stop(c)
                 result.success(true)
             }
 
             "skipNext" -> result.success(AlarmStore.skipNext(c, call.int("groupId")))
 
             "deleteGroup" -> {
+                Ringing.stopIfInGroup(c, call.int("groupId")) // before deleting: needs the group to match
                 AlarmStore.deleteGroup(c, call.int("groupId"))
                 result.success(true)
             }
 
             "deleteAlarm" -> {
+                Ringing.stopIfAlarm(c, call.int("alarmId"))
                 AlarmStore.deleteAlarm(c, call.int("alarmId"))
                 result.success(true)
             }

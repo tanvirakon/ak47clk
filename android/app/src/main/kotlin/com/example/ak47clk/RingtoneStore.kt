@@ -5,6 +5,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import androidx.exifinterface.media.ExifInterface
+import android.media.MediaCodecList
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.RingtoneManager
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -46,12 +49,21 @@ object RingtoneStore {
     // ---- video ----
     fun videoFile(context: Context) = File(context.filesDir, VIDEO_FILE)
 
+    /** Where VideoConverter writes (Media3 picks the container from the .mp4 name). */
+    fun convertedFile(context: Context) = File(context.filesDir, "$VIDEO_FILE.mp4")
+
     /** True if video mode is selected and the copied file exists. */
     fun isVideoMode(context: Context): Boolean =
         prefs(context).getString(KEY_MODE, "tone") == "video" && videoFile(context).length() > 0
 
-    /** Copies the picked video into app storage (blocking - call off the main thread). */
-    fun saveVideo(context: Context, source: Uri) {
+    /** A picked video copied in, but it must be converted (VideoConverter) before it can be used. */
+    class PendingVideo(val file: File, val name: String)
+
+    /**
+     * Copies the picked video into app storage (blocking - call off the main thread).
+     * Returns null when it's stored and ready, or a [PendingVideo] the phone can't show smoothly as is.
+     */
+    fun saveVideo(context: Context, source: Uri): PendingVideo? {
         val tmp = File(context.filesDir, "$VIDEO_FILE.tmp")
         try {
             context.contentResolver.openInputStream(source)!!.use { input ->
@@ -61,13 +73,59 @@ object RingtoneStore {
             tmp.delete() // never leave a half-copied file behind; old video stays intact
             throw e
         }
+        val name = displayName(context, source) ?: "Video"
+        return when (val check = checkVideo(tmp)) {
+            VideoCheck.Ok -> { storeVideo(context, tmp, name); null }
+            VideoCheck.Convert -> PendingVideo(tmp, name)
+            is VideoCheck.Bad -> { tmp.delete(); throw UnsupportedVideoException(check.message) }
+        }
+    }
+
+    /** Makes [file] the alarm video (moved into place) and switches to video mode. */
+    fun storeVideo(context: Context, file: File, name: String) {
         val dest = videoFile(context)
         dest.delete()
-        if (!tmp.renameTo(dest)) throw IllegalStateException("Could not store video")
+        if (!file.renameTo(dest)) throw IllegalStateException("Could not store video")
         prefs(context).edit()
             .putString(KEY_MODE, "video")
-            .putString(KEY_VIDEO_NAME, displayName(context, source) ?: "Video")
+            .putString(KEY_VIDEO_NAME, name)
             .apply()
+    }
+
+    /** A picked video this phone can't show; [message] is user-facing (Settings snackbar). */
+    class UnsupportedVideoException(message: String) : Exception(message)
+
+    sealed class VideoCheck {
+        object Ok : VideoCheck()
+        /** Not H.264: convert once so the ring screen never ends up with sound but a black picture. */
+        object Convert : VideoCheck()
+        class Bad(val message: String) : VideoCheck()
+    }
+
+    /** Can this phone show [f]'s picture? Unknown = Ok (the ring screen has its own fallback). */
+    private fun checkVideo(f: File): VideoCheck {
+        val ex = MediaExtractor()
+        return try {
+            ex.setDataSource(f.path)
+            val mime = (0 until ex.trackCount)
+                .mapNotNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME) }
+                .firstOrNull { it.startsWith("video/") }
+                ?: return VideoCheck.Bad("That file has no picture. Pick another video.")
+            val decoders = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+                .filter { !it.isEncoder && it.supportedTypes.any { t -> t.equals(mime, ignoreCase = true) } }
+            // Only H.264 is safe everywhere. Others can fail even with a "hardware" decoder listed
+            // (seen: MediaTek VP9 rejecting YouTube VP9 files; AV1 software-only = too slow): sound plays,
+            // the picture stays black. So convert them once instead of trusting the decoder list.
+            when {
+                mime.equals(MediaFormat.MIMETYPE_VIDEO_AVC, ignoreCase = true) -> VideoCheck.Ok
+                decoders.isEmpty() -> VideoCheck.Bad("This phone can't play that video's format. Pick another video.")
+                else -> VideoCheck.Convert
+            }
+        } catch (e: Exception) {
+            VideoCheck.Ok
+        } finally {
+            ex.release()
+        }
     }
 
     // ---- ring screen image (shown behind the ring screen in tone mode; a video overrides it) ----
@@ -136,7 +194,7 @@ object RingtoneStore {
     /** Back to defaults: system alarm tone, no video, no image; their files are deleted to free space. */
     fun reset(context: Context) {
         prefs(context).edit().clear().apply()
-        listOf(VIDEO_FILE, "$VIDEO_FILE.tmp", IMAGE_FILE, "$IMAGE_FILE.tmp", "$IMAGE_FILE.raw")
+        listOf(VIDEO_FILE, "$VIDEO_FILE.tmp", "$VIDEO_FILE.mp4",IMAGE_FILE, "$IMAGE_FILE.tmp", "$IMAGE_FILE.raw")
             .forEach { File(context.filesDir, it).delete() }
     }
 

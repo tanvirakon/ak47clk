@@ -40,6 +40,12 @@ class MainActivity : FlutterActivity() {
 
         /** A ring / snooze / off was logged: tell Flutter (if running) to refresh stats. */
         fun notifyStatsChanged() = send("statsChanged")
+
+        /** A ring started or stopped: tell Flutter (if running) to show / hide the "Alarm ringing" banner. */
+        fun notifyRingChanged() = send("ringChanged")
+
+        /** Picked video being converted: 0–100, or -1 when done. */
+        fun notifyVideoProgress(percent: Int) = send("videoProgress", percent)
     }
 
     override fun onNewIntent(intent: Intent) {

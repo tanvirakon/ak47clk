@@ -86,7 +86,8 @@ object RingLog {
     }
 
     /** What the "Good morning" screen needs about the run [alarmId] belongs to. */
-    data class RunInfo(val single: Boolean, val snoozed: Boolean)
+    /** [runStart] = when this run/morning started ringing (the series start, or the single alarm time). */
+    data class RunInfo(val single: Boolean, val snoozed: Boolean, val runStart: Long)
 
     /**
      * Run info for the alarm being turned off, or null for timer / test / unknown alarms.
@@ -114,7 +115,7 @@ object RingLog {
                     }
                 }
             }
-            RunInfo(g.single || g.alarms.size == 1, snoozed)
+            RunInfo(g.single || g.alarms.size == 1, snoozed, run)
         } catch (e: Exception) {
             Log.e(TAG, "runInfo failed", e)
             null
