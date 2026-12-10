@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'clock_widgets.dart';
 import 'platform/native_api.dart';
+import 'ui/ui.dart';
 import 'wheel_time_picker.dart';
 
 /// Countdown timer. Native side owns the state + rings (works locked / app killed / after reboot).
@@ -41,6 +42,7 @@ class _TimerPageState extends State<TimerPage>
     WidgetsBinding.instance.addObserver(this);
     _makeWheels();
     _load();
+    unawaited(_loadPresets());
     NativeApi.clockChanged.addListener(_load); // paused / +1 / cancelled from the notification
   }
 
@@ -198,82 +200,151 @@ class _TimerPageState extends State<TimerPage>
 
   @override
   Widget build(BuildContext context) {
-    return SafeArea(
-      child: Column(
-        children: [
-          const SizedBox(height: 56), // room for the fixed settings gear
-          Expanded(child: _isIdle ? _idleView() : _runningView()),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(32, 8, 32, 20),
-            child: _controls(),
-          ),
-        ],
-      ),
+    return Column(
+      children: [
+        Expanded(child: _isIdle ? _idleView() : _runningView()),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(32, 8, 32, 20),
+          child: _controls(),
+        ),
+      ],
     );
   }
 
+  // ---------------- presets (seconds; saved in prefs, long-press removes) ----------------
+
+  static const _defaultPresets = [60, 300, 600, 900, 1500];
+  List<int> _presets = _defaultPresets;
+
+  Future<void> _loadPresets() async {
+    final p = await SharedPreferences.getInstance();
+    final saved = p.getStringList('timer_presets');
+    if (saved != null && mounted) {
+      setState(() => _presets = saved.map(int.tryParse).whereType<int>().where((s) => s > 0).toList());
+    }
+  }
+
+  Future<void> _savePresets() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setStringList('timer_presets', _presets.map((s) => '$s').toList());
+  }
+
+  static String presetText(int sec) {
+    final h = sec ~/ 3600, m = (sec ~/ 60) % 60, s = sec % 60;
+    if (h > 0) return m == 0 ? '$h h' : '${h}h ${m}m';
+    if (s == 0) return '$m min';
+    return m == 0 ? '$s s' : '${m}m ${s}s';
+  }
+
+  void _addPreset() {
+    final sec = _draftMs ~/ 1000;
+    if (sec <= 0 || _presets.contains(sec)) return;
+    HapticFeedback.lightImpact();
+    setState(() => _presets = [..._presets, sec]..sort());
+    unawaited(_savePresets());
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Saved ${presetText(sec)} preset')));
+  }
+
+  void _removePreset(int sec) {
+    HapticFeedback.mediumImpact();
+    final before = _presets;
+    setState(() => _presets = [..._presets]..remove(sec));
+    unawaited(_savePresets());
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text('Removed ${presetText(sec)}'),
+      action: SnackBarAction(label: 'Undo', onPressed: () {
+        setState(() => _presets = before);
+        unawaited(_savePresets());
+      }),
+    ));
+  }
+
   Widget _idleView() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final dim = isDark ? Colors.white38 : Colors.black38;
+    final c = AppColors.of(context);
     final accent = accentOf(context);
+    final draftSec = _draftMs ~/ 1000;
 
     Widget unit(String t) => Padding(
           padding: const EdgeInsets.only(left: 2, right: 6, top: 8),
-          child: Text(t, style: TextStyle(color: dim, fontSize: 15)),
+          child: Text(t, style: TextStyle(color: c.dim, fontSize: 15)),
         );
 
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        SizedBox(
-          height: 64.0 * 3,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: Row(
-              children: [
-                Expanded(
-                  child: DialWheel(
-                      controller: _hc, count: 24, value: _h, onChanged: (v) => setState(() => _h = v)),
+    return LayoutBuilder(
+      builder: (context, box) => SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: box.maxHeight),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              SizedBox(
+                height: 64.0 * 3,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: DialWheel(controller: _hc, count: 24, value: _h, onChanged: (v) => setState(() => _h = v)),
+                      ),
+                      unit('h'),
+                      Expanded(
+                        child: DialWheel(controller: _mc, count: 60, value: _m, onChanged: (v) => setState(() => _m = v)),
+                      ),
+                      unit('m'),
+                      Expanded(
+                        child: DialWheel(controller: _sc, count: 60, value: _s, onChanged: (v) => setState(() => _s = v)),
+                      ),
+                      unit('s'),
+                    ],
+                  ),
                 ),
-                unit('h'),
-                Expanded(
-                  child: DialWheel(
-                      controller: _mc, count: 60, value: _m, onChanged: (v) => setState(() => _m = v)),
+              ),
+              const SizedBox(height: 28),
+              Text('PRESETS · TAP TO START', style: AppType.caps(c.faint)),
+              const SizedBox(height: 10),
+              // Presets: tap = start right away, long-press = remove, + = save the wheels' time.
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Space.page),
+                child: Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    for (final sec in _presets)
+                      GestureDetector(
+                        onLongPress: () => _removePreset(sec),
+                        child: ActionChip(
+                          label: Text(presetText(sec)),
+                          tooltip: 'Start ${presetText(sec)} · long-press to remove',
+                          shape: StadiumBorder(side: BorderSide(color: c.outline)),
+                          backgroundColor: c.surface,
+                          labelStyle: TextStyle(color: c.text, fontWeight: FontWeight.w500),
+                          onPressed: () {
+                            HapticFeedback.lightImpact();
+                            setState(() {
+                              _h = sec ~/ 3600;
+                              _m = (sec ~/ 60) % 60;
+                              _s = sec % 60;
+                            });
+                            _start(sec * 1000);
+                          },
+                        ),
+                      ),
+                    if (draftSec > 0 && !_presets.contains(draftSec))
+                      ActionChip(
+                        avatar: Icon(Icons.add_rounded, size: 18, color: accent),
+                        label: Text('Save ${presetText(draftSec)}'),
+                        shape: StadiumBorder(side: BorderSide(color: accent.withValues(alpha: 0.5))),
+                        backgroundColor: accent.withValues(alpha: 0.10),
+                        labelStyle: TextStyle(color: accent, fontWeight: FontWeight.w500),
+                        onPressed: _addPreset,
+                      ),
+                  ],
                 ),
-                unit('m'),
-                Expanded(
-                  child: DialWheel(
-                      controller: _sc, count: 60, value: _s, onChanged: (v) => setState(() => _s = v)),
-                ),
-                unit('s'),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
-        const SizedBox(height: 28),
-        // Quick presets: tap = start right away.
-        Wrap(
-          spacing: 10,
-          children: [1, 5, 10, 15].map((min) {
-            return ActionChip(
-              label: Text('$min min'),
-              shape: const StadiumBorder(),
-              side: BorderSide(color: isDark ? Colors.white24 : Colors.black12),
-              backgroundColor: accent.withValues(alpha: 0.08),
-              onPressed: () {
-                HapticFeedback.lightImpact();
-                final sec = min * 60;
-                setState(() {
-                  _h = 0;
-                  _m = min;
-                  _s = 0;
-                });
-                _start(sec * 1000);
-              },
-            );
-          }).toList(),
-        ),
-      ],
+      ),
     );
   }
 

@@ -1,17 +1,81 @@
 // lib/stats/stats_engine.dart
-// Turns the native ring log into sessions, days, score, streaks and badges.
-// Pure Dart (no Flutter) so it is easy to unit test.
+// Turns the native ring log into sessions, days, score, streaks and badges; and today's-plan history
+// into plan stats. Pure Dart (no Flutter) so it is easy to unit test.
 import 'dart:convert';
 import 'dart:math' as math;
+import '../models/day_plan.dart';
+
+/// Today's-plan history -> kept rate, streak, last 4 weeks. Positive-only: a skipped day just doesn't count up.
+class PlanStats {
+  final Map<String, DayPlan> plans;
+  final DateTime now;
+
+  /// Days with a plan whose main thing got done, out of closed days with a plan (last 30 days).
+  late final int planned, kept;
+
+  /// Days in a row (ending today or yesterday) with the main thing done.
+  late final int streak;
+
+  /// Last 28 days, oldest first: null = no plan, else the plan.
+  late final List<(DateTime, DayPlan?)> last28;
+
+  PlanStats(this.plans, {DateTime? now}) : now = now ?? DateTime.now() {
+    final today = DateTime(this.now.year, this.now.month, this.now.day);
+    var p = 0, k = 0;
+    for (var i = 0; i < 30; i++) {
+      final d = DateTime(today.year, today.month, today.day - i);
+      final plan = plans[DayPlan.keyOf(d)];
+      if (plan == null) continue;
+      final done = plan.main.done;
+      // Today still open doesn't count against you.
+      if (i == 0 && !done && plan.status == PlanStatus.open) continue;
+      p++;
+      if (done) k++;
+    }
+    planned = p;
+    kept = k;
+
+    var s = 0;
+    for (var i = 0; i < 400; i++) {
+      final d = DateTime(today.year, today.month, today.day - i);
+      final plan = plans[DayPlan.keyOf(d)];
+      final done = plan?.main.done ?? false;
+      if (done) {
+        s++;
+      } else if (i == 0) {
+        continue; // today not done yet: the streak still stands from yesterday
+      } else {
+        break;
+      }
+    }
+    streak = s;
+    last28 = [
+      for (var i = 27; i >= 0; i--)
+        () {
+          final d = DateTime(today.year, today.month, today.day - i);
+          return (d, plans[DayPlan.keyOf(d)]);
+        }(),
+    ];
+  }
+
+  bool get isEmpty => plans.isEmpty;
+
+  /// 0..1, or null if nothing closed yet.
+  double? get rate => planned == 0 ? null : kept / planned;
+
+  /// "Promise Keeper": 7 days in a row with the main thing done.
+  bool get promiseKeeper => streak >= 7;
+}
 
 /// One logged event (see RingLog.kt).
 class RingEvent {
   final int t; // ms
-  final String type; // ring | snooze | off
+  final String type; // ring | snooze | off | auto (rang unanswered, auto-silenced) | wakeok (passed wake-up check)
   final int alarmId, groupId;
   final int run; // start of this run / morning (ms)
   final bool single;
   final bool fromSnooze; // ring came from a snooze
+  final bool recheck; // ring came from an unanswered wake-up check
   final int snoozeMin;
 
   const RingEvent({
@@ -22,6 +86,7 @@ class RingEvent {
     required this.run,
     this.single = true,
     this.fromSnooze = false,
+    this.recheck = false,
     this.snoozeMin = 0,
   });
 
@@ -33,6 +98,7 @@ class RingEvent {
         run: (j['run'] as num?)?.toInt() ?? (j['t'] as num).toInt(),
         single: j['single'] as bool? ?? true,
         fromSnooze: j['snz'] as bool? ?? false,
+        recheck: j['rc'] as bool? ?? false,
         snoozeMin: (j['min'] as num?)?.toInt() ?? 0,
       );
 
@@ -65,7 +131,7 @@ class Session {
 
   // Everything is computed once here (one pass over the events), not on every read:
   // the Stats page reads these hundreds of times per build.
-  late final int rings, alarmRings, snoozes, extraRings, score;
+  late final int rings, alarmRings, snoozes, extraRings, rechecks, score;
   late final DateTime? firstRingAt;
 
   /// Last turn-off of the run = when you got up.
@@ -75,45 +141,65 @@ class Session {
   late final Duration? reaction;
 
   /// Single: snoozed at all. Series: snoozed, or a later alarm of the run rang.
+  /// Also: fell back asleep after a wake-up check, or the ring went unanswered until auto-silence.
   late final bool sleptThrough;
+
+  /// Answered "I'm up" on a wake-up check.
+  late final bool wakeCheckPassed;
+
+  /// Rang until auto-silence with nobody turning it off.
+  late final bool unanswered;
 
   /// Woke on the first ring and turned it off.
   late final bool clean;
   late final bool fast;
 
   Session(this.groupId, this.start, this.single, this.events) {
-    var r = 0, ar = 0, sn = 0;
+    var r = 0, ar = 0, sn = 0, rc = 0;
+    var ok = false, auto = false;
     int? firstRing, lastOff, firstAction;
     for (final e in events) {
       switch (e.type) {
         case 'ring':
           r++;
           if (!e.fromSnooze) ar++;
+          if (e.recheck) rc++;
           firstRing ??= e.t;
         case 'snooze':
           sn++;
         case 'off':
           lastOff = e.t;
+        case 'wakeok':
+          ok = true;
+        case 'auto':
+          auto = true;
       }
-      if (e.type != 'ring' && firstRing != null && e.t >= firstRing) firstAction ??= e.t;
+      // Reaction = your first snooze / off (a wake check pass or auto-silence isn't one).
+      if ((e.type == 'snooze' || e.type == 'off') && firstRing != null && e.t >= firstRing) firstAction ??= e.t;
     }
     rings = r;
     alarmRings = ar;
     snoozes = sn;
+    rechecks = rc;
     extraRings = single ? 0 : math.max(0, ar - 1);
     firstRingAt = firstRing == null ? null : DateTime.fromMillisecondsSinceEpoch(firstRing);
     wokeAt = lastOff == null ? null : DateTime.fromMillisecondsSinceEpoch(lastOff);
     reaction = (firstRing == null || firstAction == null) ? null : Duration(milliseconds: firstAction - firstRing);
-    sleptThrough = sn > 0 || extraRings > 0;
+    wakeCheckPassed = ok;
+    unanswered = auto;
+    sleptThrough = sn > 0 || extraRings > 0 || rc > 0 || (auto && lastOff == null);
     clean = !sleptThrough && wokeAt != null;
     fast = (reaction?.inMilliseconds ?? 1 << 30) < kFastMs;
     score = wokeAt == null
         ? 0
         : clean
-            ? kCleanWake + (fast ? kFastBonus : 0)
-            : math.max(0, kLateWake - kSnoozePenalty * sn - kExtraRingPenalty * extraRings);
+            ? kCleanWake + (fast ? kFastBonus : 0) + (ok ? kWakeCheckBonus : 0)
+            : math.max(0, kLateWake - kSnoozePenalty * sn - kExtraRingPenalty * (extraRings + rc));
   }
 }
+
+/// Bonus for answering a wake-up check (only on an otherwise clean morning).
+const int kWakeCheckBonus = 10;
 
 class DayStats {
   final DateTime date; // midnight
@@ -196,6 +282,52 @@ class Stats {
     return dayOf(now).difference(g).inDays < graceEvery ? g : null;
   }
 
+  /// Wake-up times (minutes after midnight) of the last [n] days with a turn-off.
+  List<int> wakeMinutes(int n) => [
+        for (final (_, d) in lastDays(n))
+          if (d?.wokeAt != null) d!.wokeAt!.hour * 60 + d.wokeAt!.minute,
+      ];
+
+  /// Average wake-up time over 14 days (minutes after midnight), or null with fewer than 2 mornings.
+  int? get avgWake {
+    final m = wakeMinutes(14);
+    if (m.length < 2) return null;
+    return (m.reduce((a, b) => a + b) / m.length).round();
+  }
+
+  /// How steady your wake-up time is: standard deviation in minutes over 14 days (null if < 3 mornings).
+  int? get wakeSpread {
+    final m = wakeMinutes(14);
+    if (m.length < 3) return null;
+    final avg = m.reduce((a, b) => a + b) / m.length;
+    final variance = m.map((x) => (x - avg) * (x - avg)).reduce((a, b) => a + b) / m.length;
+    return math.sqrt(variance).round();
+  }
+
+  /// Snoozes in the last 7 days vs the 7 before: (this week, last week).
+  (int, int) get snoozeTrend {
+    final last14 = lastDays(14);
+    int sum(Iterable<(DateTime, DayStats?)> d) => d.fold(0, (a, e) => a + (e.$2?.snoozes ?? 0));
+    return (sum(last14.skip(7)), sum(last14.take(7)));
+  }
+
+  /// Share of mornings (last 30 days) that were clean, 0..1, or null if none.
+  double? get cleanRate {
+    final d = lastDays(30).map((e) => e.$2).whereType<DayStats>().toList();
+    if (d.isEmpty) return null;
+    return d.where((x) => x.clean).length / d.length;
+  }
+
+  /// Weekday (1 = Mon) with the most clean mornings, or null.
+  int? get bestWeekday {
+    final count = <int, int>{};
+    for (final d in days) {
+      if (d.clean) count[d.date.weekday] = (count[d.date.weekday] ?? 0) + 1;
+    }
+    if (count.isEmpty) return null;
+    return count.entries.reduce((a, b) => b.value > a.value ? b : a).key;
+  }
+
   Stats._(this.sessions, this.days, this.now) : _byDate = {for (final d in days) d.date: d} {
     var xp = 0;
     var comeback = false;
@@ -219,6 +351,7 @@ class Stats {
       Achievement('comeback', 'Comeback', 'A clean morning right after a sleepy one', comeback),
       Achievement('week', 'No-Snooze Week', '7 clean days in a row', best >= 7),
       Achievement('iron', 'Iron Will', '30 clean days in a row', best >= 30),
+      Achievement('checked', 'Up and At \'Em', 'Pass 5 wake-up checks', sessions.where((s) => s.wakeCheckPassed).length >= 5),
     ];
   }
 

@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-    namespace = "com.example.ak47clk"
+    namespace = "app.firstring.alarm"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = "27.0.12077973"
 
@@ -20,12 +20,17 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.example.ak47clk"
+        applicationId = "app.firstring.alarm"
         // Pinned: the app must keep running on Android 5 even if a newer Flutter raises its default.
         minSdk = 21
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+    }
+
+    // JVM unit tests: android.util.Log etc. are stubs; let them no-op instead of throwing.
+    testOptions {
+        unitTests.isReturnDefaultValues = true
     }
 
     buildTypes {
@@ -48,6 +53,8 @@ dependencies {
     implementation("androidx.media3:media3-effect:1.5.1")
     implementation("androidx.media3:media3-common:1.5.1")
     testImplementation("junit:junit:4.13.2")
+    // android.jar only has stubs of org.json: JVM unit tests need the real one (options JSON).
+    testImplementation("org.json:json:20240303")
 }
 
 flutter {

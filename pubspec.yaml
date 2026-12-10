@@ -1,5 +1,5 @@
-name: ak47clk
-description: "A real alarm clock app using Flutter"
+name: first_ring
+description: "First Ring: an alarm clock that gets you up on the first ring."
 publish_to: "none"
 
 version: 1.0.0+1
@@ -20,11 +20,17 @@ dev_dependencies:
   flutter_lints: ^5.0.0
   flutter_launcher_icons: "^0.14.3"
 
-# Android only (see CLAUDE.md). Regenerate with: dart run flutter_launcher_icons
+# Android only (see CLAUDE.md). The PNGs come from the logo painter (lib/ui/components/app_logo.dart):
+#   flutter test tool/render_icons.dart   then   dart run flutter_launcher_icons
 flutter_launcher_icons:
   android: "launcher_icon"
   ios: false
-  image_path: "assets/icon/icon.jpeg"
+  min_sdk_android: 21
+  image_path: "assets/icon/icon.png" # legacy icon (Android 5–7.1)
+  adaptive_icon_background: "assets/icon/icon_background.png" # Android 8+
+  adaptive_icon_foreground: "assets/icon/icon_foreground.png"
+  adaptive_icon_foreground_inset: 0 # the painter already keeps the glyph inside the safe zone
+  adaptive_icon_monochrome: "assets/icon/icon_monochrome.png" # Android 13+ themed icons
 
 flutter:
   uses-material-design: true

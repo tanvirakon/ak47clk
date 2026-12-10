@@ -1,21 +1,27 @@
 // lib/alarm/alarm_page.dart
-// Alarm tab: "Rings in" header, permission banners, alarm list, multi-select delete, + button.
-// All alarm state lives natively (AlarmStore); this page reads / writes through NativeApi.
+// Alarm tab: "Rings in" hero (+ sleep hint), setup chip, quick actions (Nap, Pause all), Today card,
+// alarm list, multi-select delete (with Undo), + button. All alarm state lives natively (AlarmStore);
+// this page reads / writes through NativeApi.
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import '../clock_widgets.dart';
 import '../models/alarm_group.dart';
+import '../onboarding/setup.dart';
 import '../platform/native_api.dart';
+import '../ui/ui.dart';
 import 'alarm_card.dart';
-import 'alarm_editor_sheet.dart';
 import 'bubble_fab.dart';
-import 'permission_banner.dart';
+import 'editor/alarm_editor_page.dart';
 import 'ringing_banner.dart';
+import 'today_card.dart';
 
 /// True while alarm cards are being selected (HomeShell hides the tab bar + gear, locks swiping).
 final ValueNotifier<bool> alarmSelecting = ValueNotifier(false);
+
+/// Set by onboarding's "Set my first alarm": open the add page once the Alarm tab is up.
+bool pendingNewAlarm = false;
 
 class AlarmPage extends StatefulWidget {
   const AlarmPage({super.key});
@@ -26,9 +32,10 @@ class AlarmPage extends StatefulWidget {
 
 class _AlarmPageState extends State<AlarmPage> with WidgetsBindingObserver {
   List<AlarmGroup> _alarmGroups = [];
+  bool _loaded = false;
 
-  /// Missing permission keys from native, shown as tappable banners (no popups on launch).
-  List<String> _missingPerms = [];
+  /// Groups removed from the list but not yet deleted natively (Undo window).
+  final Set<int> _pendingDelete = {};
 
   final _draft = AlarmDraft();
 
@@ -41,21 +48,28 @@ class _AlarmPageState extends State<AlarmPage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _checkPermissions();
+    unawaited(SetupStatus.refresh());
     _loadAlarms();
     NativeApi.ringChanged.addListener(_onRingChanged);
+    NativeApi.alarmsChanged.addListener(_onRingChanged);
     // Keep the "Rings in" header current.
     _heroTick = Timer.periodic(const Duration(seconds: 15), (_) {
       if (mounted && !_selecting && _alarmGroups.isNotEmpty) setState(() {});
     });
+    if (pendingNewAlarm) {
+      pendingNewAlarm = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_openEditor());
+      });
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     NativeApi.ringChanged.removeListener(_onRingChanged);
+    NativeApi.alarmsChanged.removeListener(_onRingChanged);
     _heroTick?.cancel();
-    _permWatch?.cancel();
     alarmSelecting.value = false;
     super.dispose();
   }
@@ -64,53 +78,27 @@ class _AlarmPageState extends State<AlarmPage> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _checkPermissions();
-      // Some phones report the new state a moment late; look once more.
-      Future.delayed(const Duration(milliseconds: 800), () {
-        if (mounted) _checkPermissions();
-      });
+      SetupStatus.refreshSoon();
       _loadAlarms(); // a single alarm may have rung and switched itself off
     }
   }
 
   // ---------- data ----------
 
-  /// A ring started / stopped: a Once alarm may have switched itself off, a snooze may be pending.
+  /// A ring started / stopped, or alarms changed outside the app.
   void _onRingChanged() => unawaited(_loadAlarms());
 
-  void _toast(String msg) {
+  void _toast(String msg, {SnackBarAction? action}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-  }
-
-  /// Re-reads missing permissions. Returns true if the list changed.
-  Future<bool> _checkPermissions() async {
-    try {
-      final list = (await NativeApi.missingPermissions()).where(permissionInfo.containsKey).toList();
-      if (mounted && list.join(',') != _missingPerms.join(',')) {
-        setState(() => _missingPerms = list);
-        return true;
-      }
-    } catch (_) {}
-    return false;
-  }
-
-  Timer? _permWatch;
-
-  /// A banner was tapped. Some screens are dialogs over the app (e.g. battery) and closing them doesn't
-  /// resume the app, so poll every second for up to 30 s and stop as soon as the list changes.
-  void _watchPermissions() {
-    _permWatch?.cancel();
-    var ticks = 0;
-    _permWatch = Timer.periodic(const Duration(seconds: 1), (t) async {
-      if (!mounted || ++ticks > 30 || await _checkPermissions()) t.cancel();
-    });
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(msg), action: action));
   }
 
   Future<void> _loadAlarms() async {
     try {
       final expanded = {for (final g in _alarmGroups) g.id: g.isExpanded};
-      final groups = await NativeApi.getGroups();
+      final groups = (await NativeApi.getGroups()).where((g) => !_pendingDelete.contains(g.id)).toList();
       for (final g in groups) {
         g.isExpanded = expanded[g.id] ?? false;
       }
@@ -118,11 +106,13 @@ class _AlarmPageState extends State<AlarmPage> with WidgetsBindingObserver {
       if (mounted) {
         setState(() {
           _alarmGroups = groups;
+          _loaded = true;
           _selected.removeWhere((id) => !groups.any((g) => g.id == id));
         });
       }
     } catch (e) {
       debugPrint('Failed to load alarms: $e');
+      if (mounted) setState(() => _loaded = true);
     }
   }
 
@@ -180,6 +170,12 @@ class _AlarmPageState extends State<AlarmPage> with WidgetsBindingObserver {
       _toast('Failed to update alarm: $e');
     }
     await _loadAlarms(); // refresh next ring / skip note
+    if (newState && mounted) {
+      final g = _alarmGroups.where((x) => x.id == group.id).firstOrNull;
+      if (g?.nextAt != null) {
+        _toast('Alarm ${AlarmGroup.inText(DateTime.fromMillisecondsSinceEpoch(g!.nextAt!).difference(DateTime.now()))}');
+      }
+    }
   }
 
   Future<void> _deleteAlarm(Alarm alarm) async {
@@ -191,59 +187,184 @@ class _AlarmPageState extends State<AlarmPage> with WidgetsBindingObserver {
     await _loadAlarms();
   }
 
-  Future<void> _setIntervalAlarms() async {
-    final d = _draft;
-    try {
-      final count = await NativeApi.createGroup(
-        fromHour: d.from.hour,
-        fromMinute: d.from.minute,
-        toHour: d.to.hour,
-        toMinute: d.to.minute,
-        interval: d.interval,
-        days: d.days,
-      );
-      await _loadAlarms();
-      _toast('$count alarms set, every ${d.interval} min');
-    } catch (e) {
-      _toast('Failed to set alarms: $e');
-    }
-  }
-
-  Future<void> _saveSingle({AlarmGroup? edit}) async {
-    final d = _draft;
-    final label = d.label?.trim();
-    final cleanLabel = (label == null || label.isEmpty) ? null : label;
-    try {
-      final int? id;
-      if (edit == null) {
-        id = await NativeApi.createSingle(
-            hour: d.singleTime.hour, minute: d.singleTime.minute, label: cleanLabel, days: d.days);
-      } else {
-        await NativeApi.updateSingle(edit.id,
-            hour: d.singleTime.hour, minute: d.singleTime.minute, label: cleanLabel, days: d.days);
-        id = edit.id;
+  /// Removes groups from the list right away; deletes them natively when the Undo window closes.
+  void _deleteWithUndo(Set<int> ids) {
+    if (ids.isEmpty) return;
+    final count = _alarmGroups.where((g) => ids.contains(g.id)).length;
+    setState(() {
+      _pendingDelete.addAll(ids);
+      _alarmGroups.removeWhere((g) => ids.contains(g.id));
+    });
+    final messenger = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
+    messenger
+        .showSnackBar(SnackBar(
+          content: Text(count == 1 ? 'Alarm deleted' : '$count alarms deleted'),
+          duration: const Duration(seconds: 4),
+          action: SnackBarAction(label: 'Undo', onPressed: () {}),
+        ))
+        .closed
+        .then((reason) async {
+      if (reason == SnackBarClosedReason.action) {
+        _pendingDelete.removeAll(ids);
+        await _loadAlarms();
+        return;
       }
+      try {
+        for (final id in ids) {
+          await NativeApi.deleteGroup(id);
+        }
+      } catch (e) {
+        _toast('Failed to delete: $e');
+      }
+      _pendingDelete.removeAll(ids);
       await _loadAlarms();
-      final g = _alarmGroups.where((g) => g.id == id).firstOrNull;
-      final now = DateTime.now();
-      final at = g?.nextAt != null
-          ? DateTime.fromMillisecondsSinceEpoch(g!.nextAt!) // native also knows skips
-          : AlarmGroup.nextRing(d.singleTime.hour, d.singleTime.minute, d.days, now);
-      _toast('Alarm ${AlarmGroup.inText(at.difference(now))}');
+    });
+  }
+
+  Future<void> _saveDraft({AlarmGroup? edit}) async {
+    final d = _draft;
+    try {
+      if (d.single) {
+        final int? id;
+        if (edit == null) {
+          id = await NativeApi.createSingle(
+              hour: d.singleTime.hour, minute: d.singleTime.minute, label: d.cleanLabel, days: d.days, opts: d.opts);
+        } else {
+          await NativeApi.updateSingle(edit.id,
+              hour: d.singleTime.hour, minute: d.singleTime.minute, label: d.cleanLabel, days: d.days, opts: d.opts);
+          id = edit.id;
+        }
+        await _loadAlarms();
+        final g = _alarmGroups.where((g) => g.id == id).firstOrNull;
+        final now = DateTime.now();
+        final at = g?.nextAt != null
+            ? DateTime.fromMillisecondsSinceEpoch(g!.nextAt!) // native also knows skips
+            : AlarmGroup.nextRing(d.singleTime.hour, d.singleTime.minute, d.days, now);
+        _toast('Alarm ${AlarmGroup.inText(at.difference(now))}');
+      } else {
+        final int? count;
+        if (edit == null) {
+          count = await NativeApi.createGroup(
+            fromHour: d.from.hour,
+            fromMinute: d.from.minute,
+            toHour: d.to.hour,
+            toMinute: d.to.minute,
+            interval: d.interval,
+            days: d.days,
+            label: d.cleanLabel,
+            opts: d.opts,
+          );
+        } else {
+          count = await NativeApi.updateGroup(
+            edit.id,
+            fromHour: d.from.hour,
+            fromMinute: d.from.minute,
+            toHour: d.to.hour,
+            toMinute: d.to.minute,
+            interval: d.interval,
+            days: d.days,
+            label: d.cleanLabel,
+            opts: d.opts,
+          );
+        }
+        await _loadAlarms();
+        _toast('$count alarms set, every ${d.interval} min');
+      }
     } catch (e) {
-      _toast('Failed to set alarm: $e');
+      _toast('Failed to save alarm: $e');
     }
   }
 
-  /// Opens the add card, or the edit card for a single alarm.
-  Future<void> _openEditor({AlarmGroup? edit}) async {
-    _draft.reset(edit: edit);
-    if (!await showAlarmEditor(context, _draft, editing: edit != null)) return;
-    if (_draft.single) {
-      await _saveSingle(edit: edit);
-    } else {
-      await _setIntervalAlarms();
+  /// Opens the editor: add (optionally prefilled from a template) or edit.
+  Future<void> _openEditor({AlarmGroup? edit, TimeOfDay? at, int? days}) async {
+    var defaults = const AlarmOpts();
+    if (edit == null) {
+      try {
+        defaults = AlarmOpts.fromDefaults(await NativeApi.getAlarmDefaults());
+      } catch (_) {}
     }
+    _draft.reset(edit: edit, defaults: defaults, at: at);
+    if (edit == null) {
+      _draft.single = at != null || _draft.single;
+      if (days != null) _draft.days = days;
+    }
+    if (!mounted) return;
+    final r = await openAlarmEditor(context, _draft, editing: edit);
+    if (r == EditorResult.saved) {
+      await _saveDraft(edit: edit);
+    } else if (r == EditorResult.deleted && edit != null) {
+      _deleteWithUndo({edit.id});
+    }
+  }
+
+  // ---------- quick actions ----------
+
+  Future<void> _nap() async {
+    final minutes = await showAppSheet<int>(
+      context,
+      title: 'Nap',
+      subtitle: 'A one-off alarm that deletes itself after it rings.',
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: Space.page),
+        child: ChoicePills<int>(
+          options: const [(10, '10 min'), (20, '20 min'), (30, '30 min'), (45, '45 min'), (60, '1 h'), (90, '1.5 h')],
+          selected: -1,
+          onChanged: (v) => Navigator.pop(ctx, v),
+        ),
+      ),
+    );
+    if (minutes == null) return;
+    try {
+      await NativeApi.createNap(minutes);
+      await _loadAlarms();
+      _toast('Nap alarm in $minutes min. Sleep well');
+    } catch (e) {
+      _toast('Failed: $e');
+    }
+  }
+
+  bool get _anyPaused => _alarmGroups.any((g) => g.isPaused);
+
+  Future<void> _pause() async {
+    if (_anyPaused) {
+      await NativeApi.resumeAll();
+      await _loadAlarms();
+      _toast('Alarms back on schedule');
+      return;
+    }
+    final now = DateTime.now();
+    DateTime endOf(int days) => DateTime(now.year, now.month, now.day + days, 23, 59);
+    final until = await showAppSheet<DateTime>(
+      context,
+      title: 'Pause repeating alarms',
+      subtitle: 'For holidays and days off. One-time alarms still ring.',
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SheetOption(icon: Icons.today_outlined, title: 'Until end of tomorrow', onTap: () => Navigator.pop(ctx, endOf(1))),
+          SheetOption(icon: Icons.weekend_outlined, title: 'For 3 days', onTap: () => Navigator.pop(ctx, endOf(3))),
+          SheetOption(icon: Icons.beach_access_outlined, title: 'For a week', onTap: () => Navigator.pop(ctx, endOf(7))),
+          SheetOption(
+            icon: Icons.event_outlined,
+            title: 'Pick a date…',
+            onTap: () async {
+              final d = await showDatePicker(
+                context: ctx,
+                firstDate: now,
+                lastDate: now.add(const Duration(days: 365)),
+                initialDate: now.add(const Duration(days: 7)),
+                helpText: 'Pause until (and including)',
+              );
+              if (d != null && ctx.mounted) Navigator.pop(ctx, DateTime(d.year, d.month, d.day, 23, 59));
+            },
+          ),
+        ],
+      ),
+    );
+    if (until == null) return;
+    await NativeApi.pauseAll(until);
+    await _loadAlarms();
+    _toast('Paused until ${DateFormat('EEE d MMM').format(until)}');
   }
 
   // ---------- selection ----------
@@ -282,64 +403,47 @@ class _AlarmPageState extends State<AlarmPage> with WidgetsBindingObserver {
     });
   }
 
-  Future<void> _deleteSelected() async {
+  void _deleteSelected() {
     final ids = _selected.toSet();
     if (ids.isEmpty) return;
-    final count = _alarmGroups.where((g) => ids.contains(g.id)).fold<int>(0, (n, g) => n + g.alarms.length);
-    setState(() => _alarmGroups.removeWhere((g) => ids.contains(g.id)));
     _exitSelect();
-    try {
-      for (final id in ids) {
-        await NativeApi.deleteGroup(id);
-      }
-      _toast(count == 1 ? 'Alarm deleted' : '$count alarms deleted');
-    } catch (e) {
-      _toast('Failed to delete: $e');
-    }
-    await _loadAlarms();
+    _deleteWithUndo(ids);
   }
 
   // ---------- UI ----------
 
   Future<String?> _offSheet(AlarmGroup group, DateTime? next, bool skipping) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final dim = dimOf(context);
-    final accent = accentOf(context);
-    Widget option(BuildContext c, IconData icon, String title, String sub, String value) => ListTile(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          leading: Icon(icon, color: accent),
-          title: Text(title, style: const TextStyle(fontWeight: FontWeight.w500)),
-          subtitle: Text(sub, style: TextStyle(color: dim)),
-          onTap: () => Navigator.pop(c, value),
-        );
-    return showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      backgroundColor: isDark ? const Color(0xFF1E1F23) : Colors.white,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-      builder: (c) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(group.title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w500)),
-              const SizedBox(height: 2),
-              Text(AlarmGroup.repeatText(group.days), style: TextStyle(color: dim)),
-              const SizedBox(height: 12),
-              if (group.isSnoozed)
-                option(c, Icons.snooze_rounded, 'Cancel snooze',
-                    'Stops the ${DateFormat('h:mm a').format(DateTime.fromMillisecondsSinceEpoch(group.snoozeAt!))} snooze, alarm stays on',
-                    'snooze'),
-              if (skipping)
-                option(c, Icons.undo_rounded, 'Undo skip', 'Ring as usual again', 'undo')
-              else if (next != null)
-                option(c, Icons.event_busy_outlined, 'Off for ${AlarmGroup.dayWord(next)} only',
-                    'Skips ${DateFormat('EEE h:mm a').format(next)}, then rings as usual', 'skip'),
-              option(c, Icons.alarm_off_rounded, 'Turn off', 'Stays off until you switch it on', 'off'),
-            ],
+    return showAppSheet<String>(
+      context,
+      title: group.title,
+      subtitle: AlarmGroup.repeatText(group.days),
+      builder: (c) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (group.isSnoozed)
+            SheetOption(
+              icon: Icons.snooze_rounded,
+              title: 'Cancel snooze',
+              subtitle:
+                  'Stops the ${DateFormat('h:mm a').format(DateTime.fromMillisecondsSinceEpoch(group.snoozeAt!))} snooze, alarm stays on',
+              onTap: () => Navigator.pop(c, 'snooze'),
+            ),
+          if (skipping)
+            SheetOption(icon: Icons.undo_rounded, title: 'Undo skip', subtitle: 'Ring as usual again', onTap: () => Navigator.pop(c, 'undo'))
+          else if (next != null)
+            SheetOption(
+              icon: Icons.event_busy_outlined,
+              title: 'Off for ${AlarmGroup.dayWord(next)} only',
+              subtitle: 'Skips ${DateFormat('EEE h:mm a').format(next)}, then rings as usual',
+              onTap: () => Navigator.pop(c, 'skip'),
+            ),
+          SheetOption(
+            icon: Icons.alarm_off_rounded,
+            title: 'Turn off',
+            subtitle: 'Stays off until you switch it on',
+            onTap: () => Navigator.pop(c, 'off'),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -368,16 +472,18 @@ class _AlarmPageState extends State<AlarmPage> with WidgetsBindingObserver {
     return best;
   }
 
-  /// Top of the Alarm tab: big "time until next ring", then the actual day + time.
-  Widget _hero(Color fg, Color dim) {
+  /// Top of the Alarm tab: big "time until next ring", the actual day + time, and a sleep hint at night.
+  Widget _hero(AppColors c) {
     final next = _nextAlarm();
+    final now = DateTime.now();
     final String lead, big, foot;
+    String? sleep;
     if (next == null) {
       lead = 'Next alarm';
       big = 'All off';
       foot = 'Switch an alarm on below';
     } else {
-      final d = next.difference(DateTime.now());
+      final d = next.difference(now);
       final days = d.inDays, h = d.inHours % 24, m = d.inMinutes % 60;
       lead = 'Rings in';
       big = days > 0
@@ -387,42 +493,86 @@ class _AlarmPageState extends State<AlarmPage> with WidgetsBindingObserver {
               : '${m == 0 ? 1 : m} min';
       final day = AlarmGroup.dayWord(next);
       foot = '${day[0].toUpperCase()}${day.substring(1)}, ${DateFormat('h:mm a').format(next)}';
+      // Evening / night: how much sleep you'd get going to bed now (15 min to fall asleep).
+      final asleep = d.inMinutes - 15;
+      if ((now.hour >= 19 || now.hour < 4) && asleep > 60 && d.inHours < 14) {
+        sleep = 'Sleep now → ${asleep ~/ 60}h ${(asleep % 60).toString().padLeft(2, '0')}m of sleep';
+      }
     }
+    final accent = accentOf(context);
     return Semantics(
-      label: next == null ? 'All alarms off' : '$lead $big, $foot',
+      label: next == null ? 'All alarms off' : '$lead $big, $foot${sleep == null ? '' : ', $sleep'}',
       excludeSemantics: true,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 14, 64, 20), // right pad clears the gear
+        padding: const EdgeInsets.fromLTRB(Space.xl, 14, 64, Space.l), // right pad clears the gear
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(lead, style: TextStyle(color: dim, fontSize: 15)),
-            const SizedBox(height: 2),
+            Text(lead.toUpperCase(), style: AppType.caps(c.dim)),
+            const SizedBox(height: 4),
             FittedBox(
               fit: BoxFit.scaleDown, // large phone font sizes
               alignment: Alignment.centerLeft,
-              child: Text(big,
-                  style: TextStyle(
-                    fontSize: 46,
-                    height: 1.1,
-                    fontWeight: FontWeight.w300,
-                    letterSpacing: -1,
-                    color: next == null ? dim : fg,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  )),
+              child: GlowNumber(big, size: 52, color: next == null ? c.dim : c.text, glow: next != null),
             ),
             const SizedBox(height: 4),
-            Text(foot, style: TextStyle(color: next == null ? dim : accentOf(context), fontSize: 15)),
+            Text(foot, style: TextStyle(color: next == null ? c.dim : accent, fontSize: 15, fontWeight: FontWeight.w500)),
+            if (sleep != null) ...[
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Icon(Icons.bedtime_outlined, size: 15, color: c.dim),
+                  const SizedBox(width: 6),
+                  Flexible(child: Text(sleep, style: AppType.sub.copyWith(color: c.dim))),
+                ],
+              ),
+            ],
           ],
         ),
       ),
     );
   }
 
+  Widget _quickActions(AppColors c) {
+    Widget chip(IconData icon, String text, VoidCallback onTap, {bool on = false}) {
+      final accent = accentOf(context);
+      return Material(
+        color: on ? accent.withValues(alpha: 0.16) : c.surface,
+        shape: StadiumBorder(side: BorderSide(color: on ? accent.withValues(alpha: 0.5) : c.outline)),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 14, 8),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(icon, size: 17, color: on ? accent : c.dim),
+              const SizedBox(width: 6),
+              Text(text, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: on ? accent : c.text)),
+            ]),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Space.l, 0, Space.l, Space.m),
+      child: Wrap(
+        spacing: Space.s,
+        runSpacing: Space.s,
+        children: [
+          chip(Icons.airline_seat_flat_outlined, 'Nap', _nap),
+          if (_alarmGroups.any((g) => g.repeats))
+            chip(_anyPaused ? Icons.play_arrow_rounded : Icons.beach_access_outlined, _anyPaused ? 'Resume all' : 'Pause all',
+                _pause,
+                on: _anyPaused),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final dim = dimOf(context);
+    final c = AppColors.of(context);
 
     return PopScope(
       canPop: !_selecting, // back button leaves selection first
@@ -430,30 +580,39 @@ class _AlarmPageState extends State<AlarmPage> with WidgetsBindingObserver {
         if (!didPop && _selecting) _exitSelect();
       },
       child: Scaffold(
-        body: SafeArea(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Settings gear lives in HomeShell (fixed across tabs). Right pad clears it.
-              if (_selecting)
-                SizedBox(height: 56, child: _selectionHeader())
-              else if (_alarmGroups.isEmpty)
-                const SizedBox(height: 56) // empty state art says it all
-              else
-                _hero(theme.colorScheme.onSurface, dim),
-              if (!_selecting) ...[
-                const RingingBanner(),
-                for (final key in _missingPerms) PermissionBanner(permission: key, onOpened: _watchPermissions),
-                if (_missingPerms.isNotEmpty) const SizedBox(height: 4),
-              ],
-              Expanded(child: _buildAlarmsList()),
-            ],
-          ),
+        body: Stack(
+          children: [
+            const PageGlow(),
+            SafeArea(
+              child: _selecting
+                  ? Column(
+                      children: [
+                        SizedBox(height: 56, child: _selectionHeader()),
+                        Expanded(child: _buildAlarmsList(header: const [])),
+                      ],
+                    )
+                  : _buildAlarmsList(header: [
+                      SizedBox(
+                        width: double.infinity, // so the chip is placed against the screen edge
+                        child: Stack(
+                          children: [
+                            if (_alarmGroups.isEmpty && _loaded) const SizedBox(height: 56) else _hero(c),
+                            // Setup chip sits just left of the gear (same vertical centre).
+                            const Positioned(top: 14, right: 60, child: SizedBox(height: 28, child: SetupChip())),
+                          ],
+                        ),
+                      ),
+                      const RingingBanner(),
+                      if (_alarmGroups.isNotEmpty) _quickActions(c),
+                      const TodayCard(),
+                    ]),
+            ),
+          ],
         ),
         // RepaintBoundary: the breathing glow repaints only the button, not the whole page.
         floatingActionButton: _selecting
             ? null
-            : RepaintBoundary(child: BubbleFab(color: accentOf(context), onTap: _openEditor)),
+            : RepaintBoundary(child: BubbleFab(color: accentOf(context), onTap: () => _openEditor())),
         bottomNavigationBar: _selecting ? _deleteBar() : null,
       ),
     );
@@ -471,7 +630,7 @@ class _AlarmPageState extends State<AlarmPage> with WidgetsBindingObserver {
           child: Text(
             n == 0 ? 'Select items' : '$n item${n == 1 ? '' : 's'} selected',
             textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w500),
+            style: AppType.title,
           ),
         ),
         IconButton(
@@ -486,12 +645,11 @@ class _AlarmPageState extends State<AlarmPage> with WidgetsBindingObserver {
 
   /// Bottom bar in selection mode (replaces the tab bar).
   Widget _deleteBar() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final c = AppColors.of(context);
     final enabled = _selected.isNotEmpty;
-    final fg = (isDark ? Colors.white : Colors.black87).withValues(alpha: enabled ? 1 : 0.35);
+    final fg = c.danger.withValues(alpha: enabled ? 1 : 0.35);
     return Material(
-      color: Theme.of(context).navigationBarTheme.backgroundColor ??
-          (isDark ? const Color(0xFF16171A) : const Color(0xFFF7F8FA)),
+      color: c.surface,
       child: SafeArea(
         top: false,
         child: SizedBox(
@@ -518,48 +676,90 @@ class _AlarmPageState extends State<AlarmPage> with WidgetsBindingObserver {
     );
   }
 
-  Widget _buildAlarmsList() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final dim = isDark ? Colors.white38 : Colors.black38;
-
+  /// Header widgets scroll with the list (small phones / big fonts never overflow).
+  Widget _buildAlarmsList({required List<Widget> header}) {
     if (_alarmGroups.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SleepyClock(),
-            const SizedBox(height: 16),
-            Text('No alarms yet',
-                style: TextStyle(
-                    color: Theme.of(context).colorScheme.onSurface, fontSize: 18, fontWeight: FontWeight.w500)),
-            const SizedBox(height: 6),
-            Text('Tap + to set your first alarm', style: TextStyle(color: dim, fontSize: 14)),
-            const SizedBox(height: 60), // keeps art above the + button visually
-          ],
+      if (!_loaded) return ListView(children: header);
+      return LayoutBuilder(
+        builder: (context, box) => SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: box.maxHeight),
+            child: Column(
+              children: [
+                ...header,
+                const SizedBox(height: Space.xl),
+                _emptyState(),
+                const SizedBox(height: 100), // keeps art above the + button
+              ],
+            ),
+          ),
         ),
       );
     }
 
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
-      itemCount: _alarmGroups.length,
+      padding: const EdgeInsets.only(bottom: 100),
+      itemCount: header.length + _alarmGroups.length,
       itemBuilder: (context, i) {
-        final g = _alarmGroups[i];
-        return AlarmCard(
-          key: ValueKey(g.id),
-          group: g,
-          selecting: _selecting,
-          selected: _selected.contains(g.id),
-          onLongPress: _selecting ? null : () => _enterSelect(g),
-          onTap: _selecting
-              ? () => _toggleSelected(g)
-              : g.single
-                  ? () => _openEditor(edit: g)
-                  : () => setState(() => g.isExpanded = !g.isExpanded),
-          onSwitch: () => _onSwitch(g),
-          onDeleteAlarm: _deleteAlarm,
+        if (i < header.length) return header[i];
+        final g = _alarmGroups[i - header.length];
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: Space.l),
+          child: AlarmCard(
+            key: ValueKey(g.id),
+            group: g,
+            selecting: _selecting,
+            selected: _selected.contains(g.id),
+            onLongPress: _selecting ? null : () => _enterSelect(g),
+            onTap: _selecting ? () => _toggleSelected(g) : () => _openEditor(edit: g),
+            onExpand: () => setState(() => g.isExpanded = !g.isExpanded),
+            onSwitch: () => _onSwitch(g),
+            onDeleteAlarm: _deleteAlarm,
+          ),
         );
       },
+    );
+  }
+
+  Widget _emptyState() {
+    final c = AppColors.of(context);
+    Widget template(String title, String sub, TimeOfDay t, int days) => Padding(
+          padding: const EdgeInsets.only(bottom: Space.s),
+          child: AppCard(
+            onTap: () => _openEditor(at: t, days: days),
+            padding: const EdgeInsets.symmetric(horizontal: Space.l, vertical: Space.m),
+            child: Row(
+              children: [
+                Icon(Icons.alarm_add_outlined, color: accentOf(context)),
+                const SizedBox(width: Space.m),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(title, style: AppType.body.copyWith(color: c.text)),
+                    Text(sub, style: AppType.sub.copyWith(color: c.dim)),
+                  ]),
+                ),
+                Icon(Icons.chevron_right_rounded, color: c.faint),
+              ],
+            ),
+          ),
+        );
+
+    return Column(
+      children: [
+        const EmptyState(
+          art: SleepyClock(),
+          title: 'No alarms yet',
+          body: 'Start with one of these, or tap + for your own.',
+        ),
+        const SizedBox(height: Space.l),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: Space.page),
+          child: Column(children: [
+            template('Weekdays at 7:00', 'Mon – Fri', const TimeOfDay(hour: 7, minute: 0), Days.weekdays),
+            template('Every day at 6:30', 'Daily', const TimeOfDay(hour: 6, minute: 30), Days.daily),
+          ]),
+        ),
+      ],
     );
   }
 }

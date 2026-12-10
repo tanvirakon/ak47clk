@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'platform/native_api.dart';
+import 'ui/ui.dart';
 
 bool _notifNudged = false;
 
@@ -28,21 +29,20 @@ Future<void> nudgeNotifications(BuildContext context) async {
   } catch (_) {}
 }
 
+// The helpers below predate the design system (lib/ui/). They now read the "Night calm" palette,
+// so older screens pick up the new look; new code should use AppColors.of(context) directly.
+
 /// App accent (chosen in Settings).
 Color accentOf(BuildContext context) => Theme.of(context).colorScheme.primary;
 
-bool _isDark(BuildContext context) => Theme.of(context).brightness == Brightness.dark;
-
 /// Secondary text / icon color.
-Color dimOf(BuildContext context) => _isDark(context) ? Colors.white54 : Colors.black54;
+Color dimOf(BuildContext context) => AppColors.of(context).dim;
 
 /// Small spaced-caps label used above big numbers ("START", "EVERY", "MON · WED").
-TextStyle capsLabel(Color color) =>
-    TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: 1.4);
+TextStyle capsLabel(Color color) => AppType.caps(color);
 
 /// Soft card / panel background.
-Color softSurfaceOf(BuildContext context) =>
-    _isDark(context) ? const Color(0xFF1E1F23) : const Color(0xFFF3F4F7);
+Color softSurfaceOf(BuildContext context) => AppColors.of(context).surface;
 
 /// Switch with a little bounce + haptic when flipped.
 class BouncySwitch extends StatefulWidget {

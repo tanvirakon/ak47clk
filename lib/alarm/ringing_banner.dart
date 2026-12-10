@@ -46,6 +46,7 @@ class _RingingBannerState extends State<RingingBanner> with WidgetsBindingObserv
 
   Future<void> _turnOff() async {
     try {
+      // false = it has wake-up tasks: native brought the ring screen to the front instead.
       await NativeApi.stopRinging();
     } catch (_) {}
     await _load();
@@ -55,7 +56,7 @@ class _RingingBannerState extends State<RingingBanner> with WidgetsBindingObserv
   Widget build(BuildContext context) {
     final r = _ring;
     final accent = accentOf(context);
-    final onAccent = Theme.of(context).brightness == Brightness.dark ? Colors.black : Colors.white;
+    final onAccent = ThemeData.estimateBrightnessForColor(accent) == Brightness.dark ? Colors.white : Colors.black;
     return AnimatedSize(
       duration: const Duration(milliseconds: 200),
       curve: Curves.easeOut,
@@ -92,7 +93,7 @@ class _RingingBannerState extends State<RingingBanner> with WidgetsBindingObserv
                         FilledButton(
                           style: FilledButton.styleFrom(backgroundColor: accent, foregroundColor: onAccent),
                           onPressed: _turnOff,
-                          child: const Text('Turn off'),
+                          child: Text(r.barriers ? 'Open' : 'Turn off'),
                         ),
                       ],
                     ),

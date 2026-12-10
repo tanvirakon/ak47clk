@@ -9,6 +9,7 @@ import 'package:intl/intl.dart' hide TextDirection;
 import 'clock_widgets.dart';
 import 'platform/native_api.dart';
 import 'stats/stats_engine.dart';
+import 'ui/ui.dart';
 
 /// Runs in a background isolate (top-level so nothing from the widget is captured).
 Stats _crunch(String raw) => Stats.fromEvents(RingEvent.listFromJson(raw));
@@ -35,20 +36,31 @@ class StatsPage extends StatefulWidget {
 
 class _StatsPageState extends State<StatsPage> with WidgetsBindingObserver {
   Stats? _stats;
+  PlanStats? _plans;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     NativeApi.statsChanged.addListener(_load);
+    NativeApi.intentionChanged.addListener(_loadPlans);
     _load();
+    unawaited(_loadPlans());
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     NativeApi.statsChanged.removeListener(_load);
+    NativeApi.intentionChanged.removeListener(_loadPlans);
     super.dispose();
+  }
+
+  Future<void> _loadPlans() async {
+    try {
+      final plans = await NativeApi.getPlans(DateTime.now().subtract(const Duration(days: 400)));
+      if (mounted) setState(() => _plans = PlanStats(plans));
+    } catch (_) {}
   }
 
   @override
@@ -83,30 +95,163 @@ class _StatsPageState extends State<StatsPage> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final s = _stats;
-    return SafeArea(
-      child: s == null
-          ? const SizedBox()
-          : s.isEmpty
-              ? _empty()
-              : RefreshIndicator(
-                  onRefresh: _load,
-                  child: ListView(
-                    padding: const EdgeInsets.fromLTRB(20, 56, 20, 24),
-                    children: [
-                      Text('Stats', style: Theme.of(context).textTheme.headlineMedium
-                          ?.copyWith(fontWeight: FontWeight.w300)),
-                      const SizedBox(height: 16),
-                      _hero(s),
-                      const SizedBox(height: 14),
-                      _totals(s),
-                      _section('This week', 'Rings per day', _weekChart(s)),
-                      _section('Wake-up time', 'When you turned the alarm off · 14 days', _wakeChart(s)),
-                      _section('Last 10 weeks', 'Brighter = better morning · outlined = grace day', _heatmap(s)),
-                      _section('Badges', '${s.badges.where((b) => b.unlocked).length} of ${s.badges.length} unlocked',
-                          _badges(s)),
-                    ],
+    final badges = s == null ? const <Achievement>[] : _allBadges(s);
+    return Stack(
+      children: [
+        const PageGlow(),
+        SafeArea(
+          child: s == null
+              ? const SizedBox()
+              : s.isEmpty
+                  ? _empty()
+                  : RefreshIndicator(
+                      onRefresh: () async {
+                        await _load();
+                        await _loadPlans();
+                      },
+                      child: ListView(
+                        padding: const EdgeInsets.fromLTRB(20, 56, 20, 24),
+                        children: [
+                          Text('Stats', style: AppType.pageTitle.copyWith(color: AppColors.of(context).text)),
+                          const SizedBox(height: 16),
+                          _hero(s),
+                          const SizedBox(height: 14),
+                          _totals(s),
+                          _section('Insights', 'Your mornings, in plain words', _insights(s)),
+                          if (_plans != null && !_plans!.isEmpty)
+                            _section('Today\'s plan', 'Your main thing, day by day · 4 weeks', _planSection(_plans!)),
+                          _section('This week', 'Rings per day', _weekChart(s)),
+                          _section('Wake-up time', 'When you turned the alarm off · 14 days', _wakeChart(s)),
+                          _section('Last 10 weeks', 'Brighter = better morning · outlined = grace day', _heatmap(s)),
+                          _section('Badges', '${badges.where((b) => b.unlocked).length} of ${badges.length} unlocked',
+                              _badges(badges)),
+                        ],
+                      ),
+                    ),
+        ),
+      ],
+    );
+  }
+
+  /// Engine badges + the plan badge (plans live outside the ring log).
+  List<Achievement> _allBadges(Stats s) => [
+        ...s.badges,
+        Achievement('promise', 'Promise Keeper', 'Your main thing done 7 days in a row', _plans?.promiseKeeper ?? false),
+      ];
+
+  /// Opal-style rows: a metric, its value, and a plain-word verdict.
+  Widget _insights(Stats s) {
+    final c = AppColors.of(context);
+    final rows = <Widget>[];
+    Widget row(IconData icon, String title, String value, String? verdict, {Color? verdictColor}) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: Space.l, vertical: 14),
+          child: Row(
+            children: [
+              Icon(icon, size: 20, color: accentOf(context)),
+              const SizedBox(width: Space.m),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: AppType.sub.copyWith(color: c.dim)),
+                    const SizedBox(height: 2),
+                    Text(value, style: AppType.body.copyWith(color: c.text, fontFeatures: const [FontFeature.tabularFigures()])),
+                  ],
+                ),
+              ),
+              if (verdict != null) Text(verdict, style: AppType.sub.copyWith(color: verdictColor ?? c.dim, fontWeight: FontWeight.w600)),
+            ],
+          ),
+        );
+
+    final avg = s.avgWake;
+    if (avg != null) {
+      rows.add(row(Icons.wb_twilight_rounded, 'Average wake-up · 14 days',
+          DateFormat('h:mm a').format(DateTime(2000, 1, 1, avg ~/ 60, avg % 60)), null));
+    }
+    final spread = s.wakeSpread;
+    if (spread != null) {
+      final steady = spread <= 20;
+      rows.add(row(Icons.straighten_rounded, 'Consistency', '± $spread min', steady ? 'Steady' : 'Varies',
+          verdictColor: steady ? c.ok : c.warn));
+    }
+    final (thisWeek, lastWeek) = s.snoozeTrend;
+    rows.add(row(
+      Icons.snooze_rounded,
+      'Snoozes this week',
+      lastWeek == 0 && thisWeek == 0 ? 'None' : '$thisWeek (last week $lastWeek)',
+      thisWeek < lastWeek ? 'Improving' : (thisWeek == 0 ? 'Great' : null),
+      verdictColor: c.ok,
+    ));
+    final rate = s.cleanRate;
+    if (rate != null) {
+      rows.add(row(Icons.verified_rounded, 'First-ring mornings · 30 days', '${(rate * 100).round()}%',
+          rate >= 0.8 ? 'Excellent' : (rate >= 0.5 ? 'Good' : null),
+          verdictColor: c.ok));
+    }
+    final best = s.bestWeekday;
+    if (best != null) {
+      rows.add(row(Icons.event_available_rounded, 'Best mornings', '${DateFormat('EEEE').format(DateTime(2024, 1, best))}s', null));
+    }
+    return RowGroup(children: rows);
+  }
+
+  Widget _planSection(PlanStats p) {
+    final c = AppColors.of(context);
+    final rate = p.rate;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: StatTile(
+                label: 'Kept',
+                value: rate == null ? '—' : '${(rate * 100).round()}%',
+                unit: rate == null ? null : '${p.kept}/${p.planned}',
+                icon: Icons.flag_rounded,
+              ),
+            ),
+            const SizedBox(width: Space.s),
+            Expanded(
+              child: StatTile(
+                label: 'Streak',
+                value: '${p.streak}',
+                unit: p.streak == 1 ? 'day' : 'days',
+                icon: Icons.local_fire_department_rounded,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: Space.m),
+        // 28 dots: filled = main thing done, ring = planned, faint = no plan.
+        LayoutBuilder(builder: (context, box) {
+          const gap = 5.0;
+          final size = math.min(22.0, (box.maxWidth - gap * 13) / 14);
+          return Wrap(
+            spacing: gap,
+            runSpacing: gap,
+            children: [
+              for (final (d, plan) in p.last28)
+                Tooltip(
+                  message: '${DateFormat('EEE d MMM').format(d)}: ${plan == null ? 'no plan' : plan.main.text}'
+                      '${plan?.main.done == true ? ' ✓' : ''}',
+                  child: Container(
+                    width: size,
+                    height: size,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: plan?.main.done == true ? c.ok : (plan == null ? c.surface : Colors.transparent),
+                      border: plan != null && plan.main.done != true ? Border.all(color: c.ok.withValues(alpha: 0.6), width: 1.5) : null,
+                    ),
                   ),
                 ),
+            ],
+          );
+        }),
+        const SizedBox(height: 6),
+        Text('Filled = main thing done · ring = planned', style: AppType.sub.copyWith(color: c.faint, fontSize: 12)),
+      ],
     );
   }
 
@@ -381,9 +526,11 @@ class _StatsPageState extends State<StatsPage> with WidgetsBindingObserver {
     'comeback': Icons.replay_rounded,
     'week': Icons.local_fire_department_rounded,
     'iron': Icons.shield_rounded,
+    'checked': Icons.verified_user_rounded,
+    'promise': Icons.flag_rounded,
   };
 
-  Widget _badges(Stats s) {
+  Widget _badges(List<Achievement> badges) {
     final accent = accentOf(context);
     return GridView.count(
       crossAxisCount: 3,
@@ -393,7 +540,7 @@ class _StatsPageState extends State<StatsPage> with WidgetsBindingObserver {
       crossAxisSpacing: 10,
       childAspectRatio: 0.9,
       children: [
-        for (final b in s.badges)
+        for (final b in badges)
           GestureDetector(
             onTap: () {
               HapticFeedback.selectionClick();

@@ -1,14 +1,15 @@
 // lib/home_shell.dart
 import 'package:flutter/material.dart';
 import 'alarm/alarm_page.dart';
+import 'bedtime/bedtime_page.dart';
 import 'platform/native_api.dart';
 import 'settings_page.dart';
 import 'stats_page.dart';
-import 'stopwatch_page.dart';
-import 'timer_page.dart';
+import 'timer_tab.dart';
 import 'wavy_nav_bar.dart';
 
-/// App shell with the bottom tab bar: Alarm | Timer | Stopwatch.
+/// App shell with the bottom tab bar: Alarm | Timer (Timer + Stopwatch) | Bedtime | Stats.
+/// Swiping left / right changes tabs.
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
 
@@ -64,7 +65,15 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     if (t >= 0) _goTo(t);
   }
 
-  void _goTo(int i) {
+  /// [code] from a notification (TabCodes): a tab index, or the Timer tab's Stopwatch side.
+  void _goTo(int code) {
+    var i = code;
+    if (code == TabCodes.stopwatch) {
+      i = TabCodes.timer;
+      timerSegment.value = 1;
+    } else if (code == TabCodes.timer) {
+      timerSegment.value = 0;
+    }
     if (!mounted || i < 0 || i > 3 || alarmSelecting.value) return;
     Navigator.of(context).popUntil((r) => r.isFirst); // close Settings if it's open
     setState(() => _tab = i);
@@ -94,7 +103,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             // TickerMode: hidden tabs stop animating (saves CPU/battery). State is timestamp-based,
             // so counting continues; the tab catches up the moment it's shown again.
             children: [
-              for (final (i, page) in const [AlarmPage(), TimerPage(), StopwatchPage(), StatsPage()].indexed)
+              for (final (i, page) in const [AlarmPage(), TimerTab(), BedtimePage(), StatsPage()].indexed)
                 _KeepAlive(
                   child: AnimatedBuilder(
                     animation: _pager,
@@ -131,9 +140,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               ? (_pager.page ?? _tab.toDouble())
               : _tab.toDouble(),
           onTap: _select,
-          labels: const ['Alarm', 'Timer', 'Stopwatch', 'Stats'],
-          icons: const [Icons.alarm_outlined, Icons.hourglass_empty_rounded, Icons.timer_outlined, Icons.insights_outlined],
-          selectedIcons: const [Icons.alarm, Icons.hourglass_full_rounded, Icons.timer, Icons.insights],
+          labels: const ['Alarm', 'Timer', 'Bedtime', 'Stats'],
+          icons: const [Icons.alarm_outlined, Icons.hourglass_empty_rounded, Icons.bedtime_outlined, Icons.insights_outlined],
+          selectedIcons: const [Icons.alarm, Icons.hourglass_full_rounded, Icons.bedtime, Icons.insights],
         ),
       ),
     );

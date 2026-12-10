@@ -1,4 +1,6 @@
-import 'package:ak47clk/platform/native_api.dart';
+import 'dart:convert';
+import 'package:first_ring/models/alarm_group.dart';
+import 'package:first_ring/platform/native_api.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -34,9 +36,23 @@ void main() {
   });
 
   test('createSingle sends the expected arguments', () async {
-    await NativeApi.createSingle(hour: 7, minute: 15, days: 3);
+    await NativeApi.createSingle(
+      hour: 7,
+      minute: 15,
+      days: 3,
+      opts: const AlarmOpts(snoozeMin: 5, maxSnoozes: 2, barriers: [Barrier.mathTask(count: 2)], askIntention: true),
+    );
     expect(calls.single.method, 'createSingle');
-    expect(calls.single.arguments, {'hour': 7, 'minute': 15, 'label': null, 'days': 3});
+    final args = Map<String, dynamic>.from(calls.single.arguments as Map);
+    expect(args..remove('opts'), {'hour': 7, 'minute': 15, 'label': null, 'days': 3});
+    final opts = jsonDecode((calls.single.arguments as Map)['opts'] as String) as Map;
+    expect(opts['snoozeMin'], 5);
+    expect(opts['maxSnoozes'], 2);
+    expect(opts['barriers'], [
+      {'type': 'math', 'count': 2},
+    ]);
+    expect(opts['askIntention'], true);
+    expect(opts.containsKey('volume'), isFalse); // null = phone volume: not sent
   });
 
   test('timer and stopwatch round-trip', () async {
@@ -77,6 +93,13 @@ void main() {
 
   test('missingPermissions', () async {
     expect(await NativeApi.missingPermissions(), ['notifications']);
+  });
+
+  test('vibrate: defaults to on, sends the new value', () async {
+    expect(await NativeApi.getVibrate(), isTrue); // native returned null
+    await NativeApi.setVibrate(false);
+    expect(calls.last.method, 'setVibrate');
+    expect(calls.last.arguments, {'on': false});
   });
 
   test('openTab event re-fires for the same tab', () async {

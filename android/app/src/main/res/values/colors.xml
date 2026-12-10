@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Launch / window background = light page background (AppColors.day.bg). The app is light by default;
+         MainActivity darkens the window when the user turned Dark mode on. -->
+    <color name="app_bg">#F4F6FB</color>
+</resources>

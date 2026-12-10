@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:ak47clk/stats/stats_engine.dart';
+import 'package:first_ring/stats/stats_engine.dart';
 
 int at(int day, int h, int m, [int s = 0]) => DateTime(2026, 11, day, h, m, s).millisecondsSinceEpoch;
 

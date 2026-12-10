@@ -1,12 +1,20 @@
 // lib/settings_page.dart
+// Settings, grouped: Appearance · Alarm defaults · When an alarm rings · Today's plan · Setup & help · About.
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import 'buttons_page.dart';
+import 'alarm/editor/editor_sheets.dart';
+// import 'buttons_page.dart'; // "Buttons while ringing" switched off for now
 import 'clock_widgets.dart';
+import 'models/alarm_group.dart';
+import 'models/bedtime.dart' show fmtMinutes;
+import 'models/day_plan.dart';
+import 'onboarding/setup.dart';
 import 'platform/native_api.dart';
 import 'theme_provider.dart';
+import 'ui/ui.dart';
+import 'wheel_time_picker.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -17,21 +25,75 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   String _ringtoneName = '';
+  AlarmDefaults _defaults = const AlarmDefaults();
+  IntentionSettings _plan = const IntentionSettings();
 
   @override
   void initState() {
     super.initState();
     _loadRingtoneName();
     _loadImageName();
-    _loadButtons();
+    _loadVibrate();
+    unawaited(_loadDefaults());
+    // _loadButtons(); // "Buttons while ringing" switched off for now
+    unawaited(SetupStatus.refresh());
   }
 
-  String _buttonsSummary = 'Off';
-
-  Future<void> _loadButtons() async {
-    final b = await loadButtons();
-    if (mounted) setState(() => _buttonsSummary = buttonsSummary(b));
+  Future<void> _loadDefaults() async {
+    try {
+      final d = await NativeApi.getAlarmDefaults();
+      final p = await NativeApi.getIntentionSettings();
+      if (mounted) {
+        setState(() {
+          _defaults = d;
+          _plan = p;
+        });
+      }
+    } catch (_) {}
   }
+
+  void _setDefaults(AlarmDefaults d) {
+    setState(() => _defaults = d);
+    unawaited(NativeApi.setAlarmDefaults(d).catchError((_) {}));
+  }
+
+  void _setPlan(IntentionSettings s) {
+    setState(() => _plan = s);
+    unawaited(NativeApi.setIntentionSettings(s).catchError((_) {}));
+  }
+
+  /// Vibrate while ringing (native default: on).
+  bool _vibrate = true;
+
+  Future<void> _loadVibrate() async {
+    try {
+      final on = await NativeApi.getVibrate();
+      if (mounted) setState(() => _vibrate = on);
+    } catch (_) {}
+  }
+
+  Future<void> _setVibrate(bool on) async {
+    setState(() => _vibrate = on);
+    try {
+      await NativeApi.setVibrate(on);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _vibrate = !on); // revert
+      _toast('Could not change vibration: $e');
+    }
+  }
+
+  // "Buttons while ringing" switched off for now (see the commented-out row in build()).
+  // String _buttonsSummary = 'Off';
+  //
+  // Future<void> _loadButtons() async {
+  //   final b = await loadButtons();
+  //   if (mounted) setState(() => _buttonsSummary = buttonsSummary(b));
+  // }
+
+  void _toast(String m) => ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(m)));
 
   Future<void> _loadRingtoneName() async {
     try {
@@ -58,11 +120,16 @@ class _SettingsPageState extends State<SettingsPage> {
     } catch (_) {}
   }
 
-  Future<String?> _chooseFrom(String title, List<(IconData, String, String, String)> options) =>
-      showModalBottomSheet<String>(
-        context: context,
-        backgroundColor: Colors.transparent,
-        builder: (ctx) => _optionsSheet(ctx, title, options),
+  Future<String?> _chooseFrom(String title, List<(IconData, String, String, String)> options) => showAppSheet<String>(
+        context,
+        title: title,
+        builder: (ctx) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final (icon, t, sub, value) in options)
+              SheetOption(icon: icon, title: t, subtitle: sub, onTap: () => Navigator.pop(ctx, value)),
+          ],
+        ),
       );
 
   /// No image yet: open the picker. Otherwise ask Change or Remove.
@@ -85,7 +152,7 @@ class _SettingsPageState extends State<SettingsPage> {
       if (name != null && mounted) setState(() => _imageName = name);
     } catch (e) {
       final msg = e is PlatformException ? (e.message ?? 'Could not use that image') : 'Could not open picker.';
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      if (mounted) _toast(msg);
     } finally {
       if (mounted) setState(() => _savingImage = false);
     }
@@ -94,10 +161,10 @@ class _SettingsPageState extends State<SettingsPage> {
   /// Confirm, then reset everything except dark mode.
   Future<void> _reset(ThemeProvider tp) async {
     const items = [
-      'Alarm ringtone → system default',
-      'Alarm video → removed',
-      'Ring screen image → removed',
-      'Buttons while ringing → nothing',
+      'Default tone → system default',
+      'Alarm video / ring screen image → removed',
+      'Vibration → on',
+      'Alarm defaults → 10 min snooze, no fade-in',
       'Accent colour → Blue',
     ];
     final ok = await showDialog<bool>(
@@ -108,11 +175,9 @@ class _SettingsPageState extends State<SettingsPage> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            for (final s in items)
-              Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Text('•  $s')),
+            for (final s in items) Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Text('•  $s')),
             const SizedBox(height: 12),
-            const Text('Saved video and image files are deleted. Dark mode and your alarms stay as they are.',
-                style: TextStyle(fontSize: 13)),
+            const Text('Your alarms, their own settings and dark mode stay as they are.', style: TextStyle(fontSize: 13)),
           ],
         ),
         actions: [
@@ -126,18 +191,16 @@ class _SettingsPageState extends State<SettingsPage> {
       await NativeApi.resetSettings();
       await tp.setAccent(0);
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Reset failed: $e')));
-      }
+      if (mounted) _toast('Reset failed: $e');
       return;
     }
-    await Future.wait([_loadRingtoneName(), _loadImageName(), _loadButtons()]);
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Settings reset')));
+    await Future.wait([_loadRingtoneName(), _loadImageName(), _loadVibrate(), _loadDefaults()]);
+    if (mounted) _toast('Settings reset');
   }
 
   /// Ask Tone or Video, then open the matching native picker.
   Future<void> _pickRingtone() async {
-    final choice = await _chooseFrom('Alarm ringtone', [
+    final choice = await _chooseFrom('Default alarm sound', [
       (Icons.music_note_outlined, 'Tone', 'System alarm sounds', 'tone'),
       (Icons.movie_outlined, 'Video', 'Plays fullscreen with sound', 'video'),
     ]);
@@ -152,135 +215,284 @@ class _SettingsPageState extends State<SettingsPage> {
       final msg = e is PlatformException
           ? (e.message ?? 'Could not set ringtone')
           : 'Could not open picker. Restart the app and try again.';
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-      }
+      if (mounted) _toast(msg);
     } finally {
       if (mounted) setState(() => _savingVideo = false);
     }
   }
 
-  Widget _optionsSheet(BuildContext ctx, String title, List<(IconData, String, String, String)> options) {
-    final dim = dimOf(ctx);
-    Widget option(IconData icon, String title, String sub, String value) => ListTile(
-          contentPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
-          leading: Icon(icon),
-          title: Text(title, style: const TextStyle(fontSize: 17)),
-          subtitle: Text(sub, style: TextStyle(color: dim, fontSize: 13)),
-          onTap: () => Navigator.pop(ctx, value),
-        );
+  // ---------------- small sheets ----------------
 
-    return SafeArea(
-      child: Container(
-        margin: const EdgeInsets.all(8),
-        padding: const EdgeInsets.symmetric(vertical: 16),
-        decoration: BoxDecoration(
-          color: Theme.of(ctx).cardColor,
-          borderRadius: BorderRadius.circular(28),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(title, style: TextStyle(color: dim, fontSize: 14)),
-              ),
-            ),
-            for (final (icon, t, sub, value) in options) option(icon, t, sub, value),
-          ],
-        ),
+  Future<void> _snoozeDefaults() async {
+    final o = await showSnoozeSheet(
+        context, AlarmOpts(snoozeMin: _defaults.snoozeMin == 0 ? 10 : _defaults.snoozeMin, maxSnoozes: _defaults.maxSnoozes));
+    if (o == null) return;
+    _setDefaults(_defaults.copyWith(snoozeMin: o.snoozeMin == 0 ? 10 : o.snoozeMin, maxSnoozes: o.snoozeMin == 0 ? 0 : o.maxSnoozes));
+    if (o.snoozeMin == 0) _toast('"No snooze" is set per alarm; the default stays 10 min');
+  }
+
+  Future<void> _pickInt(String title, String? sub, List<(int, String)> options, int current, ValueChanged<int> onPick) async {
+    final v = await showAppSheet<int>(
+      context,
+      title: title,
+      subtitle: sub,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: Space.page),
+        child: ChoicePills<int>(options: options, selected: current, onChanged: (v) => Navigator.pop(ctx, v)),
       ),
     );
+    if (v != null) onPick(v);
   }
+
+  Future<void> _pickPlanTime(bool midday) async {
+    final m = midday ? _plan.middayMin : _plan.nightMin;
+    final t = await showWheelTimePicker(context,
+        initialTime: TimeOfDay(hour: m ~/ 60, minute: m % 60), title: midday ? 'Midday check-in' : 'Evening check-in');
+    if (t == null) return;
+    final v = t.hour * 60 + t.minute;
+    _setPlan(midday ? _plan.copyWith(middayMin: v) : _plan.copyWith(nightMin: v));
+  }
+
+  // ---------------- build ----------------
 
   @override
   Widget build(BuildContext context) {
     final themeProvider = Provider.of<ThemeProvider>(context);
-    final theme = Theme.of(context);
-    final dim = theme.brightness == Brightness.dark
-        ? Colors.white54
-        : Colors.black54;
+    final c = AppColors.of(context);
+    final accent = accentOf(context);
+    final d = _defaults;
 
     return Scaffold(
-      appBar: AppBar(
-        elevation: 0,
-        backgroundColor: theme.scaffoldBackgroundColor,
-        foregroundColor: theme.colorScheme.onSurface,
-      ),
+      appBar: AppBar(title: Text('Settings', style: AppType.title.copyWith(color: c.text, fontSize: 20))),
       body: ListView(
-        padding: const EdgeInsets.symmetric(horizontal: 24),
+        padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, Space.xxl),
         children: [
-          const SizedBox(height: 8),
-          const Text(
-            'Settings',
-            style: TextStyle(fontSize: 34, fontWeight: FontWeight.w400),
+          // Only while something is missing (same list as the Alarm tab's setup chip).
+          ValueListenableBuilder<List<String>>(
+            valueListenable: SetupStatus.missing,
+            builder: (context, missing, _) => missing.isEmpty
+                ? const SizedBox.shrink()
+                : Padding(
+                    padding: const EdgeInsets.only(top: Space.s),
+                    child: AppCard(
+                      color: setupColorOf(context, critical: SetupStatus.hasCritical).withValues(alpha: 0.10),
+                      onTap: () => showSetupSheet(context),
+                      child: Row(children: [
+                        Icon(Icons.error_outline_rounded, color: setupColorOf(context, critical: SetupStatus.hasCritical)),
+                        const SizedBox(width: Space.m),
+                        Expanded(
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Text('Finish setting up', style: AppType.body.copyWith(color: c.text)),
+                            Text('${missing.length} step${missing.length == 1 ? '' : 's'} left so alarms always ring',
+                                style: AppType.sub.copyWith(color: c.dim)),
+                          ]),
+                        ),
+                        Icon(Icons.chevron_right_rounded, color: c.dim),
+                      ]),
+                    ),
+                  ),
           ),
-          const SizedBox(height: 32),
-          _sectionHeader('Display', dim),
-          _row(
-            title: 'Dark mode',
-            trailing: BouncySwitch(
-              value: themeProvider.isDarkMode,
-              onChanged: themeProvider.toggleTheme,
+          const SectionHeader('Appearance'),
+          RowGroup(children: [
+            ListRow(
+              icon: Icons.dark_mode_outlined,
+              title: 'Dark mode',
+              subtitle: 'The calm night look. Light is the default.',
+              trailing: BouncySwitch(value: themeProvider.isDarkMode, onChanged: themeProvider.toggleTheme),
+              onTap: () => themeProvider.toggleTheme(!themeProvider.isDarkMode),
             ),
-            onTap: () => themeProvider.toggleTheme(!themeProvider.isDarkMode),
-          ),
-          const SizedBox(height: 4),
-          const Text('Accent colour', style: TextStyle(fontSize: 18)),
-          const SizedBox(height: 14),
-          _accentPicker(themeProvider),
-          const SizedBox(height: 16),
-          Divider(color: dim.withValues(alpha: 0.3)),
-          const SizedBox(height: 16),
-          _sectionHeader('Ringing', dim),
-          _row(
-            title: 'Alarm ringtone',
-            trailing: ValueListenableBuilder<int>(
-              valueListenable: NativeApi.videoProgress,
-              builder: (_, p, __) => _savingVideo && p >= 0
-                  ? _valueTrailing('Converting video… $p%', false, dim)
-                  : _valueTrailing(_ringtoneName, _savingVideo, dim),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(Space.l, Space.m, Space.l, Space.l),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    Icon(Icons.palette_outlined, color: accent, size: 22),
+                    const SizedBox(width: Space.l),
+                    Flexible(child: Text('Accent colour', style: AppType.body.copyWith(color: c.text))),
+                  ]),
+                  const SizedBox(height: 14),
+                  _accentPicker(themeProvider),
+                ],
+              ),
             ),
-            onTap: _pickRingtone,
-          ),
-          _row(
-            title: 'Ring screen image',
-            subtitle: _videoMode
-                ? (_imageName == null ? 'Not used while a video is the ringtone' : 'Hidden while a video is the ringtone')
-                : 'Shown behind the ring screen',
-            trailing: _valueTrailing(_imageName ?? 'None', _savingImage, dim),
-            onTap: _pickImage,
-          ),
-          _row(
-            title: 'Buttons while ringing',
-            subtitle: _buttonsSummary,
-            trailing: Icon(Icons.chevron_right, color: dim),
-            onTap: () async {
-              await Navigator.push(context, MaterialPageRoute(builder: (_) => const ButtonsPage()));
-              unawaited(_loadButtons());
-            },
-          ),
-          const SizedBox(height: 16),
-          Divider(color: dim.withValues(alpha: 0.3)),
-          const SizedBox(height: 16),
-          _sectionHeader('More', dim),
-          _row(
-            title: 'Test alarm',
-            subtitle: _testLeft > 0
-                ? 'Ringing in $_testLeft s… you may lock your phone.'
-                : 'Rings in 10 seconds. You may lock your phone.',
-            trailing: _testCountdown(theme.colorScheme.primary),
-            onTap: _testLeft > 0 ? () {} : _testAlarm,
-          ),
-          _row(
-            title: 'Reset settings',
-            subtitle: 'Ringtone, video, image, buttons and accent colour. Not dark mode.',
-            trailing: Icon(Icons.restart_alt_rounded, color: dim),
-            onTap: () => _reset(themeProvider),
-          ),
-          const SizedBox(height: 24),
+          ]),
+          const SectionHeader('Alarm defaults', subtitle: 'Used for new alarms. Each alarm can change them.'),
+          RowGroup(children: [
+            ListRow(
+              icon: Icons.music_note_outlined,
+              title: 'Sound',
+              subtitle: _savingVideo
+                  ? null
+                  : _ringtoneName,
+              trailing: ValueListenableBuilder<int>(
+                valueListenable: NativeApi.videoProgress,
+                builder: (_, p, __) => _savingVideo
+                    ? Text(p >= 0 ? 'Converting… $p%' : 'Saving…', style: AppType.sub.copyWith(color: c.dim))
+                    : Icon(Icons.chevron_right_rounded, color: c.faint),
+              ),
+              onTap: _pickRingtone,
+            ),
+            ListRow(
+              icon: Icons.snooze_rounded,
+              title: 'Snooze',
+              subtitle: AlarmOpts(snoozeMin: d.snoozeMin, maxSnoozes: d.maxSnoozes).snoozeText,
+              onTap: _snoozeDefaults,
+            ),
+            ListRow(
+              icon: Icons.trending_up_rounded,
+              title: 'Rise gently',
+              subtitle: d.fadeInSec == 0 ? 'Off · full volume at once' : 'Over ${AlarmOpts.fadeText(d.fadeInSec)}',
+              onTap: () => _pickInt('Rise gently', 'New alarms start quiet and get louder', const [
+                (0, 'Off'),
+                (30, '30 s'),
+                (60, '1 min'),
+                (120, '2 min'),
+                (300, '5 min'),
+              ], d.fadeInSec, (v) => _setDefaults(d.copyWith(fadeInSec: v))),
+            ),
+            ListRow(
+              icon: Icons.vibration_rounded,
+              title: 'Vibrate',
+              subtitle: 'Alarms and timer',
+              trailing: BouncySwitch(value: _vibrate, onChanged: _setVibrate),
+              onTap: () => _setVibrate(!_vibrate),
+            ),
+          ]),
+          const SectionHeader('When an alarm rings'),
+          RowGroup(children: [
+            ListRow(
+              icon: Icons.timer_off_outlined,
+              title: 'Silence after',
+              subtitle: d.autoSilenceMin == 0
+                  ? 'Never · rings until you turn it off'
+                  : '${d.autoSilenceMin} min if nobody turns it off · you\'ll get a "missed" notice',
+              onTap: () => _pickInt('Silence after', 'An alarm nobody answers stops after this long', const [
+                (5, '5 min'),
+                (10, '10 min'),
+                (15, '15 min'),
+                (30, '30 min'),
+                (0, 'Never'),
+              ], d.autoSilenceMin, (v) => _setDefaults(d.copyWith(autoSilenceMin: v))),
+            ),
+            ListRow(
+              icon: Icons.notifications_none_rounded,
+              title: 'Upcoming alarm notice',
+              subtitle: d.upcomingMin == 0 ? 'Off' : '${d.upcomingMin} min before, with a Skip button',
+              onTap: () => _pickInt('Upcoming alarm notice', 'Up early? Skip the alarm from the notification', const [
+                (0, 'Off'),
+                (15, '15 min'),
+                (30, '30 min'),
+                (60, '1 h'),
+                (120, '2 h'),
+              ], d.upcomingMin, (v) => _setDefaults(d.copyWith(upcomingMin: v))),
+            ),
+            ListRow(
+              icon: Icons.image_outlined,
+              title: 'Ring screen image',
+              subtitle: _savingImage
+                  ? 'Saving…'
+                  : _videoMode
+                      ? (_imageName == null ? 'Not used while a video is the sound' : 'Hidden while a video is the sound')
+                      : (_imageName ?? 'None · the night sky look'),
+              onTap: _pickImage,
+            ),
+            // "Buttons while ringing" is switched off for now (also ButtonPrefs.ENABLED in Kotlin).
+            // ListRow(
+            //   title: 'Buttons while ringing',
+            //   subtitle: _buttonsSummary,
+            //   onTap: () async {
+            //     await Navigator.push(context, MaterialPageRoute(builder: (_) => const ButtonsPage()));
+            //     unawaited(_loadButtons());
+            //   },
+            // ),
+          ]),
+          const SectionHeader('Today\'s plan', subtitle: 'Check-ins on the one thing you planned'),
+          RowGroup(children: [
+            ListRow(
+              icon: Icons.flag_outlined,
+              title: 'Plan check-ins',
+              subtitle: _plan.enabled ? 'Today card + midday and evening notices' : 'Off',
+              trailing: BouncySwitch(value: _plan.enabled, onChanged: (v) => _setPlan(_plan.copyWith(enabled: v))),
+              onTap: () => _setPlan(_plan.copyWith(enabled: !_plan.enabled)),
+            ),
+            ListRow(
+              icon: Icons.wb_sunny_outlined,
+              title: 'Midday check-in',
+              subtitle: '${fmtMinutes(_plan.middayMin)} · only if it\'s not done yet',
+              enabled: _plan.enabled,
+              onTap: () => _pickPlanTime(true),
+            ),
+            ListRow(
+              icon: Icons.nights_stay_outlined,
+              title: 'Evening check-in',
+              subtitle: '${fmtMinutes(_plan.nightMin)} · Done, not today, or move to tomorrow',
+              enabled: _plan.enabled,
+              onTap: () => _pickPlanTime(false),
+            ),
+          ]),
+          const SectionHeader('Help'),
+          RowGroup(children: [
+            ListRow(
+              icon: Icons.play_circle_outline_rounded,
+              title: 'Test alarm',
+              subtitle: _testLeft > 0
+                  ? 'Ringing in $_testLeft s… you may lock your phone.'
+                  : 'Rings in 5 seconds. You may lock your phone.',
+              trailing: _testCountdown(accent),
+              onTap: _testLeft > 0 ? () {} : _testAlarm,
+            ),
+            ListRow(
+              icon: Icons.checklist_rounded,
+              title: 'Permissions',
+              subtitle: 'What the app needs to ring on time',
+              onTap: () => showSetupSheet(context),
+            ),
+          ]),
+          const SectionHeader('About'),
+          RowGroup(children: [
+            Padding(
+              padding: const EdgeInsets.all(Space.l),
+              child: Row(
+                children: [
+                  const AppLogo(size: 52),
+                  const SizedBox(width: Space.l),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('First Ring', style: AppType.title.copyWith(color: c.text, fontSize: 20)),
+                        const SizedBox(height: 2),
+                        Text('Get up on the first ring.', style: AppType.sub.copyWith(color: c.dim)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const ListRow(
+              icon: Icons.lock_outline_rounded,
+              title: 'Privacy',
+              subtitle: 'Everything stays on this phone. No account, no ads, no tracking.',
+              chevron: false,
+            ),
+            ListRow(
+              icon: Icons.description_outlined,
+              title: 'Open-source licences',
+              onTap: () => showLicensePage(
+                context: context,
+                applicationName: 'First Ring',
+                applicationIcon: const Padding(padding: EdgeInsets.all(Space.m), child: AppLogo(size: 64)),
+              ),
+            ),
+            ListRow(
+              icon: Icons.restart_alt_rounded,
+              iconColor: c.danger,
+              title: 'Reset settings',
+              subtitle: 'Sound, image, vibration, defaults and accent. Not your alarms.',
+              onTap: () => _reset(themeProvider),
+            ),
+          ]),
         ],
       ),
     );
@@ -309,7 +521,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 alignment: Alignment.center,
                 children: [
                   TweenAnimationBuilder<double>(
-                    tween: Tween(end: _testLeft / 10),
+                    tween: Tween(end: _testLeft / 5),
                     duration: const Duration(milliseconds: 900),
                     builder: (_, v, __) => CircularProgressIndicator(
                       value: v,
@@ -318,12 +530,10 @@ class _SettingsPageState extends State<SettingsPage> {
                       backgroundColor: accent.withValues(alpha: 0.15),
                     ),
                   ),
-                  Text('$_testLeft',
-                      style: TextStyle(color: accent, fontSize: 13, fontWeight: FontWeight.w600)),
+                  Text('$_testLeft', style: TextStyle(color: accent, fontSize: 13, fontWeight: FontWeight.w600)),
                 ],
               )
-            : Icon(Icons.play_circle_outline_rounded,
-                key: const ValueKey('play'), color: accent, size: 30),
+            : Icon(Icons.chevron_right_rounded, key: const ValueKey('play'), color: AppColors.of(context).faint),
       ),
     );
   }
@@ -331,9 +541,9 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _testAlarm() async {
     unawaited(HapticFeedback.lightImpact());
     try {
-      await NativeApi.testAlarm(seconds: 10);
+      await NativeApi.testAlarm(seconds: 5);
       if (!mounted) return;
-      setState(() => _testLeft = 10);
+      setState(() => _testLeft = 5);
       _testTimer?.cancel();
       _testTimer = Timer.periodic(const Duration(seconds: 1), (t) {
         if (!mounted) return t.cancel();
@@ -341,9 +551,7 @@ class _SettingsPageState extends State<SettingsPage> {
         if (_testLeft <= 0) t.cancel();
       });
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not set test alarm: $e')));
-      }
+      if (mounted) _toast('Could not set test alarm: $e');
     }
   }
 
@@ -361,96 +569,34 @@ class _SettingsPageState extends State<SettingsPage> {
             final sel = tp.accentIndex == i;
             return Tooltip(
               message: a.name,
-              child: GestureDetector(
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  tp.setAccent(i);
-                },
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  width: 40,
-                  height: 40,
-                  padding: const EdgeInsets.all(3),
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: sel ? color : Colors.transparent, width: 2),
-                  ),
-                  child: Container(
-                    decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-                    child: sel
-                        ? Icon(Icons.check_rounded, size: 18, color: isDark ? Colors.black : Colors.white)
-                        : null,
+              child: Semantics(
+                button: true,
+                selected: sel,
+                label: '${a.name} accent',
+                child: GestureDetector(
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    tp.setAccent(i);
+                  },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    width: 40,
+                    height: 40,
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(color: sel ? color : Colors.transparent, width: 2),
+                    ),
+                    child: Container(
+                      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                      child: sel ? Icon(Icons.check_rounded, size: 18, color: isDark ? Colors.black : Colors.white) : null,
+                    ),
                   ),
                 ),
               ),
             );
           }),
       ],
-    );
-  }
-
-  /// Current value (or a spinner while a file is being saved) + chevron.
-  Widget _valueTrailing(String value, bool busy, Color dim) => Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 160),
-            child: busy
-                ? const Align(
-                    alignment: Alignment.centerRight,
-                    child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
-                  )
-                : Text(
-                    value,
-                    textAlign: TextAlign.right,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: dim, fontSize: 14),
-                  ),
-          ),
-          const SizedBox(width: 4),
-          Icon(Icons.chevron_right, color: dim),
-        ],
-      );
-
-  Widget _sectionHeader(String text, Color color) => Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Text(
-          text,
-          style: TextStyle(color: color, fontSize: 14, fontWeight: FontWeight.w500),
-        ),
-      );
-
-  Widget _row({
-    required String title,
-    String? subtitle,
-    required Widget trailing,
-    required VoidCallback onTap,
-  }) {
-    final dim = dimOf(context);
-    return InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 20),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title, style: const TextStyle(fontSize: 18)),
-                  if (subtitle != null) ...[
-                    const SizedBox(height: 4),
-                    Text(subtitle, style: TextStyle(color: dim, fontSize: 13)),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-            trailing,
-          ],
-        ),
-      ),
     );
   }
 }

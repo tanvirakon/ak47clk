@@ -1,8 +1,10 @@
 ﻿// Large phone font sizes must not overflow (the app caps scaling at 1.4x in main.dart).
-import 'package:ak47clk/alarm/alarm_card.dart';
-import 'package:ak47clk/models/alarm_group.dart';
-import 'package:ak47clk/settings_page.dart';
-import 'package:ak47clk/theme_provider.dart';
+import 'package:first_ring/alarm/alarm_card.dart';
+import 'package:first_ring/alarm/editor/alarm_editor_page.dart';
+import 'package:first_ring/bedtime/bedtime_page.dart';
+import 'package:first_ring/models/alarm_group.dart';
+import 'package:first_ring/settings_page.dart';
+import 'package:first_ring/theme_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -44,6 +46,25 @@ void main() {
       ]),
     )));
     await tester.pump();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('alarm editor (single + series) at 1.4x', (tester) async {
+    bigFontPhone(tester);
+    final draft = AlarmDraft()..opts = const AlarmOpts(barriers: [Barrier.mathTask()], wakeCheckMin: 5, volume: 80);
+    await tester.pumpWidget(scaled(AlarmEditorPage(draft: draft)));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('Series'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('bedtime tab at 1.4x', (tester) async {
+    bigFontPhone(tester);
+    await tester.pumpWidget(scaled(const BedtimePage()));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
     expect(tester.takeException(), isNull);
   });
 

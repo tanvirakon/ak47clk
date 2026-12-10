@@ -2,9 +2,11 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'clock_widgets.dart';
 import 'platform/native_api.dart';
+import 'ui/ui.dart';
 
 /// Stopwatch. State is timestamps stored natively, so it keeps counting with the app closed
 /// and can be controlled from its notification.
@@ -143,10 +145,8 @@ class _StopwatchPageState extends State<StopwatchPage>
     final softBg = softSurfaceOf(context);
     final idle = !_running && _acc == 0;
 
-    return SafeArea(
-      child: Column(
+    return Column(
         children: [
-          const SizedBox(height: 56), // room for the fixed settings gear
           Expanded(
             flex: 5,
             child: Center(
@@ -213,20 +213,55 @@ class _StopwatchPageState extends State<StopwatchPage>
             ),
           ),
         ],
-      ),
     );
+  }
+
+  List<int> get _splits => [for (var i = 0; i < _laps.length; i++) _laps[i] - (i == 0 ? 0 : _laps[i - 1])];
+
+  /// Laps as plain text (lap, lap time, total) for pasting anywhere.
+  void _copyLaps() {
+    final splits = _splits;
+    final b = StringBuffer('Lap\tTime\tTotal\n');
+    for (var i = 0; i < splits.length; i++) {
+      b.writeln('${i + 1}\t${fmt(splits[i])}\t${fmt(_laps[i])}');
+    }
+    Clipboard.setData(ClipboardData(text: b.toString()));
+    HapticFeedback.lightImpact();
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${splits.length} laps copied')));
   }
 
   Widget _lapList(Color dim) {
     if (_laps.isEmpty) return const SizedBox.shrink();
-    final splits = [for (var i = 0; i < _laps.length; i++) _laps[i] - (i == 0 ? 0 : _laps[i - 1])];
+    final c = AppColors.of(context);
+    final splits = _splits;
     int? fast, slow;
     if (splits.length >= 2) {
       fast = splits.reduce((a, b) => a < b ? a : b);
       slow = splits.reduce((a, b) => a > b ? a : b);
     }
-    const green = Color(0xFF34A853), red = Color(0xFFE5534B);
-    return ListView.builder(
+    final green = c.ok, red = c.danger;
+    final header = TextStyle(fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: 1.2, color: c.faint);
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(32, 0, 20, 0),
+          child: Row(
+            children: [
+              Expanded(child: Text('LAP', style: header)),
+              Text('LAP TIME', style: header),
+              const SizedBox(width: 24),
+              Text('TOTAL', style: header),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: 'Copy laps',
+                icon: Icon(Icons.copy_rounded, size: 18, color: c.dim),
+                onPressed: _copyLaps,
+              ),
+            ],
+          ),
+        ),
+        Divider(indent: 32, endIndent: 32, color: c.outline),
+        Expanded(child: ListView.builder(
       padding: const EdgeInsets.symmetric(horizontal: 32),
       itemCount: splits.length,
       itemBuilder: (context, j) {
@@ -263,10 +298,13 @@ class _StopwatchPageState extends State<StopwatchPage>
               Text(fmt(split), style: style),
               const SizedBox(width: 24),
               Text(fmt(_laps[i]), style: style.copyWith(color: dim)),
+              const SizedBox(width: 28),
             ],
           ),
         );
       },
+    )),
+      ],
     );
   }
 }

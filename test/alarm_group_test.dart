@@ -1,4 +1,4 @@
-import 'package:ak47clk/models/alarm_group.dart';
+import 'package:first_ring/models/alarm_group.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

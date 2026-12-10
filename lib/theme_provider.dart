@@ -19,8 +19,13 @@ class ThemeProvider extends ChangeNotifier {
     AccentOption('Teal', Color(0xFF0E8A8A), Color(0xFF7ED9D6)),
   ];
 
+  /// Light by default (whatever the phone uses); dark only after the user flips the Dark mode switch.
+  /// Native reads the same pref (flutter.isDarkMode) for the window background before Flutter draws.
   bool _isDarkMode = false;
+
   bool get isDarkMode => _isDarkMode;
+
+  ThemeMode get themeMode => _isDarkMode ? ThemeMode.dark : ThemeMode.light;
 
   int _accentIndex = 0;
   int get accentIndex => _accentIndex;

@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.example.ak47clk">
+    package="app.firstring.alarm">
     
     <!-- Permissions -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -20,7 +20,7 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     
     <application
-        android:label="ak47clk"
+        android:label="First Ring"
         android:name="${applicationName}"
         android:icon="@mipmap/launcher_icon">
         
@@ -72,6 +72,12 @@
         <!-- Timer / stopwatch notification buttons (own PendingIntents only) -->
         <receiver
             android:name=".ClockActionReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
+        <!-- Upcoming alarm, wake-up check, today's plan and bedtime notifications (own PendingIntents only) -->
+        <receiver
+            android:name=".ReminderReceiver"
             android:enabled="true"
             android:exported="false" />
 

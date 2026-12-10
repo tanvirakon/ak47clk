@@ -1,6 +1,9 @@
 // lib/models/alarm_group.dart
 import 'dart:convert';
 import 'package:intl/intl.dart';
+import 'alarm_opts.dart';
+
+export 'alarm_opts.dart';
 
 /// One ring time inside a group. [id] is unique and is also the native PendingIntent request code.
 class Alarm {
@@ -25,6 +28,7 @@ class AlarmGroup {
   final int skipUntil, skipAt; // "off for next ring only"
   final int? nextAt; // next ring (epoch ms) from native, after skips
   final int? snoozeAt; // pending snooze (epoch ms)
+  final AlarmOpts opts; // per-alarm ring options (sound, snooze, wake-up tasks...)
   bool isEnabled;
   bool isExpanded;
 
@@ -44,8 +48,12 @@ class AlarmGroup {
     this.interval,
     required this.alarms,
     required this.isEnabled,
+    this.opts = const AlarmOpts(),
     this.isExpanded = false,
   });
+
+  /// Skipped far ahead (vacation / "pause all"), not just the next ring.
+  bool get isPaused => isSkipping && skipUntil - DateTime.now().millisecondsSinceEpoch > 36 * 3600 * 1000;
 
   static const daily = 0x7F;
 
@@ -127,6 +135,7 @@ class AlarmGroup {
         toMinute: j['toMinute'] as int?,
         interval: j['interval'] as int?,
         isEnabled: j['enabled'] as bool? ?? true,
+        opts: AlarmOpts.fromJson(j['opts'] == null ? null : Map<String, dynamic>.from(j['opts'] as Map)),
         alarms: [for (final a in j['alarms'] as List) Alarm.fromJson(Map<String, dynamic>.from(a as Map))],
       );
 

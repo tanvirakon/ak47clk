@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.example" "\0"
-            VALUE "FileDescription", "ak47clk" "\0"
+            VALUE "FileDescription", "First Ring" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "ak47clk" "\0"
+            VALUE "InternalName", "first_ring" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2025 com.example. All rights reserved." "\0"
-            VALUE "OriginalFilename", "ak47clk.exe" "\0"
-            VALUE "ProductName", "ak47clk" "\0"
+            VALUE "OriginalFilename", "first_ring.exe" "\0"
+            VALUE "ProductName", "First Ring" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

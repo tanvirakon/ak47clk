@@ -3,8 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'home_shell.dart';
+import 'onboarding/onboarding_page.dart';
 import 'platform/native_api.dart';
 import 'theme_provider.dart';
+import 'ui/ui.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -24,12 +26,13 @@ class MyApp extends StatelessWidget {
       child: Consumer<ThemeProvider>(
         builder: (context, themeProvider, _) {
           return MaterialApp(
-            title: 'ak47clk',
+            title: 'First Ring',
             debugShowCheckedModeBanner: false,
             theme: _buildLightTheme(themeProvider.accent.light),
             darkTheme: _buildDarkTheme(themeProvider.accent.dark),
-            themeMode: themeProvider.isDarkMode ? ThemeMode.dark : ThemeMode.light,
-            home: const HomeShell(),
+            themeMode: themeProvider.themeMode, // light unless the user turned on Dark mode
+            // First run: welcome + permission setup, then the tabs.
+            home: prefs.getBool(onboardedPref) == true ? const HomeShell() : OnboardingPage(prefs: prefs),
             // Respect the phone's font size, but cap it: the tab bar, dial and wheel pickers are fixed geometry.
             builder: (context, child) => MediaQuery.withClampedTextScaling(maxScaleFactor: 1.4, child: child!),
           );
@@ -39,30 +42,14 @@ class MyApp extends StatelessWidget {
   }
 
   // Accent comes from Settings (ThemeProvider.accents); pages read it via colorScheme.primary.
-  ThemeData _buildLightTheme(Color accent) => _theme(
-        brightness: Brightness.light,
-        accent: accent,
-        bg: const Color(0xFFFAFAFC),
-        surface: const Color(0xFFF3F4F7),
-        fg: const Color(0xFF1C1D21),
-      );
+  // Surfaces come from the "Night calm" palette (lib/ui/app_colors.dart).
+  ThemeData _buildLightTheme(Color accent) => _theme(Brightness.light, accent, AppColors.day);
 
-  ThemeData _buildDarkTheme(Color accent) => _theme(
-        brightness: Brightness.dark,
-        accent: accent,
-        bg: const Color(0xFF0E0F12),
-        surface: const Color(0xFF1E1F23),
-        fg: const Color(0xFFECEDEF),
-      );
+  ThemeData _buildDarkTheme(Color accent) => _theme(Brightness.dark, accent, AppColors.night);
 
-  ThemeData _theme({
-    required Brightness brightness,
-    required Color accent,
-    required Color bg,
-    required Color surface,
-    required Color fg,
-  }) {
+  ThemeData _theme(Brightness brightness, Color accent, AppColors c) {
     final isDark = brightness == Brightness.dark;
+    final bg = c.bg, surface = c.surface, fg = c.text;
     final scheme = ColorScheme.fromSeed(
       seedColor: accent,
       brightness: brightness,
@@ -71,14 +58,19 @@ class MyApp extends StatelessWidget {
       onPrimary: isDark ? Colors.black : Colors.white,
       surface: bg,
       onSurface: fg,
+      surfaceContainerHighest: c.surfaceHigh,
+      outline: c.outline,
+      error: c.danger,
     );
 
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
       brightness: brightness,
+      extensions: [c],
       visualDensity: VisualDensity.adaptivePlatformDensity,
       scaffoldBackgroundColor: bg,
+      canvasColor: bg,
       cardColor: surface,
       splashFactory: InkSparkle.splashFactory,
       appBarTheme: AppBarTheme(
@@ -87,6 +79,34 @@ class MyApp extends StatelessWidget {
         elevation: 0,
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: c.surfaceHigh,
+        surfaceTintColor: Colors.transparent,
+        dragHandleColor: c.faint,
+        shape: const RoundedRectangleBorder(borderRadius: Radii.sheet),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: c.surface,
+        hintStyle: TextStyle(color: c.faint),
+        contentPadding: const EdgeInsets.symmetric(horizontal: Space.l, vertical: 14),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(Radii.s), borderSide: BorderSide(color: c.outline)),
+        enabledBorder:
+            OutlineInputBorder(borderRadius: BorderRadius.circular(Radii.s), borderSide: BorderSide(color: c.outline)),
+        focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(Radii.s), borderSide: BorderSide(color: accent, width: 1.5)),
+      ),
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: accent,
+        selectionColor: accent.withValues(alpha: 0.3),
+        selectionHandleColor: accent,
+      ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(color: accent),
+      checkboxTheme: CheckboxThemeData(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+        side: BorderSide(color: c.dim, width: 1.5),
+        fillColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? accent : null),
       ),
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith(
@@ -106,20 +126,22 @@ class MyApp extends StatelessWidget {
         labelStyle: TextStyle(color: fg, fontSize: 14),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: surface,
+        backgroundColor: c.surfaceHigh,
         surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.l)),
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(foregroundColor: accent),
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: isDark ? const Color(0xFF2A2C31) : const Color(0xFF1C1D21),
+        backgroundColor: isDark ? const Color(0xFF26304A) : const Color(0xFF1B2133),
         contentTextStyle: const TextStyle(color: Colors.white),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        actionTextColor: isDark ? accent : const Color(0xFFB7CCFF),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.s + 4)),
       ),
-      dividerColor: isDark ? Colors.white12 : Colors.black12,
+      dividerColor: c.outline,
+      dividerTheme: DividerThemeData(color: c.outline, thickness: 1, space: 1),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: bg,
         surfaceTintColor: Colors.transparent,

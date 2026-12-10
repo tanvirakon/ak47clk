@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Status bar icon: the "First Ring" Dawn dial (same geometry as lib/ui/components/app_logo.dart,
+  scaled to a 24 viewport): clock-tick rays, a half-risen sun on the horizon, a short line below.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- major ticks: 90°, 45°, 135° -->
+    <path
+        android:pathData="M12,10.01L12,5.0 M16.02,11.68L19.57,8.13 M7.98,11.68L4.43,8.13"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.6" />
+    <!-- minor ticks: 67.5°, 112.5°, 22.5°, 157.5° -->
+    <path
+        android:pathData="M14.18,10.44L15.5,7.26 M9.82,10.44L8.5,7.26 M17.26,13.52L20.44,12.2 M6.74,13.52L3.56,12.2"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.4" />
+    <!-- sun, half above the horizon -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M8.38,15.7A3.62,3.62 0,0 1,15.62 15.7Z" />
+    <!-- horizon + ground line -->
+    <path
+        android:pathData="M2.8,15.7L21.2,15.7 M6.9,18.2L17.1,18.2"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.4" />
+</vector>

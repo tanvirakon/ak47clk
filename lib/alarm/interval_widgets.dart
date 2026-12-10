@@ -46,23 +46,28 @@ class IntervalStepper extends StatelessWidget {
     );
     return Row(
       children: [
-        Text('EVERY', style: capsLabel(dim)),
-        const Spacer(),
+        Expanded(child: Text('EVERY', maxLines: 1, overflow: TextOverflow.ellipsis, style: capsLabel(dim))),
         round(Icons.remove_rounded, 'Shorter interval', i > 0 ? values[i - 1] : null),
-        const SizedBox(width: 10),
-        AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          constraints: const BoxConstraints(minWidth: 84),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-          decoration: BoxDecoration(
-            color: accent.withValues(alpha: 0.18),
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: accent),
+        const SizedBox(width: 8),
+        Flexible(
+          flex: 2,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            constraints: const BoxConstraints(minWidth: 64),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: accent.withValues(alpha: 0.18),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: accent),
+            ),
+            alignment: Alignment.center,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text('$value min', style: TextStyle(color: fg, fontSize: 16, fontWeight: FontWeight.w600)),
+            ),
           ),
-          alignment: Alignment.center,
-          child: Text('$value min', style: TextStyle(color: fg, fontSize: 16, fontWeight: FontWeight.w600)),
         ),
-        const SizedBox(width: 10),
+        const SizedBox(width: 8),
         round(Icons.add_rounded, 'Longer interval', i < values.length - 1 ? values[i + 1] : null),
       ],
     );

@@ -1,4 +1,4 @@
-# AK47 Alarm Clock
+# First Ring
 
 A clean, reliable clock app for Android built with Flutter + native Kotlin. Alarms, interval alarms, timer and stopwatch — all ring on the lock screen, survive reboots, and work with the app closed.
 
@@ -96,7 +96,7 @@ lib/
 ├── buttons_page.dart       # Buttons while ringing (phone drawing)
 └── theme_provider.dart
 
-android/app/src/main/kotlin/com/example/ak47clk/
+android/app/src/main/kotlin/app/firstring/alarm/
 ├── MainActivity.kt         # Method channel, permissions, pickers
 ├── AlarmStore.kt           # Alarm storage (JSON), unique IDs, migration
 ├── AlarmScheduler.kt       # AlarmManager scheduling / reschedule all
